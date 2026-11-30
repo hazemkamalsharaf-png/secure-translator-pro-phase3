@@ -112,7 +112,7 @@ secure-translator-pro-phase3/
 │   ├── components/            # card, button, badge, stat, toast, dialog, nav_item, icon, section_header
 │   └── tabs/                  # translation_tab, glossary_tab, settings_tab, about_tab
 ├── docs/                      # DESIGN_SYSTEM.md, USER_GUIDE.md, ARCHITECTURE.md
-├── tests/                     # test_config.py, test_database.py, test_document.py, test_validate_chunk.py
+├── tests/                     # config, database, documents, text, engine, UI smoke
 └── .github/workflows/ci.yml   # فحص الصياغة واختبارات pytest
 ```
 
@@ -120,12 +120,12 @@ secure-translator-pro-phase3/
 
 - **Python 3.10 أو أحدث** (تمّ التطوير والاختبار على 3.11).
 - الحزم المذكورة في `requirements.txt`:
-  - `customtkinter>=6.0.0`
+  - `customtkinter>=5.2.2`
   - `pillow>=10.0.0`
-  - `google-generativeai>=0.3.0` (لازم فقط للمحرّك السحابي)
+  - `google-generativeai>=0.7.0,<0.9` (only needed for the cloud engine; imported lazily)
   - `requests>=2.31.0`
   - `python-docx>=1.1.0`
-  - `openpyxl>=3.1.0`
+  - `pytest>=8.0.0` (tests only)
 
 ### التثبيت من المصدر
 
@@ -360,7 +360,7 @@ secure-translator-pro-phase3/
 │   ├── components/            # card, button, badge, stat, toast, dialog, nav_item, icon, section_header
 │   └── tabs/                  # translation_tab, glossary_tab, settings_tab, about_tab
 ├── docs/                      # DESIGN_SYSTEM.md, USER_GUIDE.md, ARCHITECTURE.md
-├── tests/                     # test_config.py, test_database.py, test_document.py, test_validate_chunk.py
+├── tests/                     # config, database, documents, text, engine, UI smoke
 └── .github/workflows/ci.yml   # syntax check + pytest
 ```
 
@@ -368,12 +368,12 @@ secure-translator-pro-phase3/
 
 - **Python 3.10 or later** (developed and tested on 3.11).
 - The packages in `requirements.txt`:
-  - `customtkinter>=6.0.0`
+  - `customtkinter>=5.2.2`
   - `pillow>=10.0.0`
-  - `google-generativeai>=0.3.0` (only needed for the cloud engine)
+  - `google-generativeai>=0.7.0,<0.9` (only needed for the cloud engine; imported lazily)
   - `requests>=2.31.0`
   - `python-docx>=1.1.0`
-  - `openpyxl>=3.1.0`
+  - `pytest>=8.0.0` (tests only)
 
 ### Installation from source
 

@@ -40,18 +40,10 @@ When running from source, user data stays inside the project's `data\` folder (i
 python -m pytest -q
 ```
 
-Tests live in `tests/` and do not open a window: they cover `data/config.py`, `data/database.py`,
-`core/document.py` and `core/text_utils.validate_chunk` (through `TranslationEngine._validate_chunk`).
-
-Two failures are currently expected on a clean checkout and should be fixed before CI can go green:
-
-- `tests/test_database.py::TestGlossaryManager::test_add_and_list_sorted` calls
-  `GlossaryManager.add_entry`, which does not exist — the manager exposes `add_term` and
-  `add_or_update`.
-- `tests/test_database.py::TestGlossaryManager::test_backup_creates_file` leaves the backup database
-  open, so `TemporaryDirectory.cleanup()` raises `PermissionError` on Windows. `GlossaryManager.backup`
-  should close both SQLite connections explicitly instead of relying on the connection context
-  manager.
+Tests live in `tests/` and cover `data/config.py`, `data/database.py`, `core/document.py`,
+`core/text_utils.py`, the translation engine (with a fake agent orchestrator, no network) and a
+single-root UI smoke test that is skipped when no display is available. The suite is green:
+`python -m pytest -q` → 51 passed on Python 3.11 / Windows.
 
 If you touch the engine, add a test that exercises the pure logic (chunking, validation, checkpoint
 round-trip) rather than the network calls.

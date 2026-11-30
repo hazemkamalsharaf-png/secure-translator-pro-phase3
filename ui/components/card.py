@@ -1,94 +1,132 @@
-"""
-Card component — elevated panel with rounded corners and subtle border.
+"""Card component — elevated panel with an optional header and action slot."""
 
-Usage:
-    card = Card(parent, title="Section Name")
-    card.pack(fill="x", padx=20, pady=8)
-    card.body_frame.grid(...)  # use body_frame for child widgets
-"""
+from __future__ import annotations
 
 import customtkinter as ctk
+
 from ui.theme import ThemeManager, token_pair
 
 theme = ThemeManager.get_instance()
 
 
 class Card(ctk.CTkFrame):
-    """A content card with optional title, padding, and elevated styling."""
+    """A content card with an optional title, subtitle and header actions.
 
-    def __init__(self, master, title: str = None, padding: str = "md",
-                 height: int = None, width: int = None, **kwargs):
-        _pad = theme.spacing(padding)
-        _radius = theme.radius("lg")  # 14px radius for a modern look
+    ``card.body_frame`` is the container for content. ``add_action_button`` puts
+    a compact ghost button in the header, aligned to the end.
+    """
+
+    def __init__(self, master, title: str | None = None, subtitle: str | None = None,
+                 padding: str = "md", *, tone: str = "surface", **kwargs):
+        pad = theme.spacing(padding)
+        radius = theme.radius("lg")
+        fg = "transparent" if tone == "transparent" else token_pair(tone)
 
         super().__init__(
             master,
-            corner_radius=_radius,
-            border_width=1,
+            corner_radius=radius,
+            border_width=0 if tone == "transparent" else 1,
             border_color=token_pair("border"),
-            fg_color=token_pair("surface"),
+            fg_color=fg,
             **kwargs,
         )
 
+        self._padding = pad
         self._title = title
-        self._padding = _pad
-        self._radius = _radius
+        self._subtitle = subtitle
+        self._title_label = None
+        self._subtitle_label = None
+        self._actions = None
+        self._header = None
 
-        # Internal padding frame (content goes here)
-        self.body_frame = ctk.CTkFrame(self, fg_color="transparent")
+        if title or subtitle:
+            self._build_header()
+        else:
+            self.body_frame = ctk.CTkFrame(self, fg_color="transparent")
+            self.body_frame.pack(fill="both", expand=True, padx=pad, pady=pad)
 
-        if title:
-            # Title bar with bottom border
-            self._title_frame = ctk.CTkFrame(
-                self, fg_color="transparent", corner_radius=0
-            )
-            self._title_frame.grid_columnconfigure(0, weight=1)
+    # ------------------------------------------------------------------
+    def _build_header(self) -> None:
+        pad = self._padding
+        self._header = ctk.CTkFrame(self, fg_color="transparent")
+        self._header.pack(fill="x", padx=pad, pady=(pad, 0))
+        self._header.grid_columnconfigure(0, weight=1)
 
+        text_col = ctk.CTkFrame(self._header, fg_color="transparent")
+        text_col.grid(row=0, column=0, sticky="w")
+
+        if self._title:
             self._title_label = ctk.CTkLabel(
-                self._title_frame,
-                text=title,
-                font=theme.ctk_font("label", weight="bold"),
+                text_col,
+                text=self._title,
+                font=theme.ctk_font("card_title"),
                 text_color=token_pair("text"),
                 anchor="w",
             )
-            self._title_label.grid(row=0, column=0, padx=_pad, pady=_pad, sticky="w")
+            self._title_label.pack(anchor="w")
 
-            # Bottom border line in title bar area
-            self._title_line = ctk.CTkFrame(
-                self._title_frame,
-                height=1,
-                fg_color=token_pair("border_light"),
-                corner_radius=0,
+        if self._subtitle:
+            self._subtitle_label = ctk.CTkLabel(
+                text_col,
+                text=self._subtitle,
+                font=theme.ctk_font("small"),
+                text_color=token_pair("text_muted"),
+                anchor="w",
             )
-            self._title_line.grid(row=1, column=0, columnspan=2, sticky="ew", padx=_pad)
+            self._subtitle_label.pack(anchor="w", pady=(2, 0))
 
-            # Pack title frame at top of card
-            self._title_frame.pack(fill="x")
-            self.body_frame.pack(fill="both", expand=True, padx=_pad, pady=(0, _pad))
-        else:
-            self.body_frame.pack(fill="both", expand=True, padx=_pad, pady=_pad)
+        self._divider = ctk.CTkFrame(
+            self, height=1, fg_color=token_pair("border_light"), corner_radius=0
+        )
+        self._divider.pack(fill="x", padx=pad, pady=(pad - 2, 0))
 
-    def set_title(self, title: str):
-        """Update the card's title text."""
-        if hasattr(self, '_title_label'):
+        self.body_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.body_frame.pack(fill="both", expand=True, padx=pad, pady=(pad - 4, pad))
+
+    # ------------------------------------------------------------------
+    def set_title(self, title: str) -> None:
+        self._title = title
+        if self._title_label is not None:
             self._title_label.configure(text=title)
 
-    def add_action_button(self, text, command=None, icon_name=None):
-        """Add a small action button to the right of the title."""
-        if not hasattr(self, '_actions'):
-            self._actions = ctk.CTkFrame(self._title_frame, fg_color="transparent")
-            self._actions.grid(row=0, column=1, padx=self._padding, pady=self._padding, sticky="e")
-        btn = ctk.CTkButton(
-            self._actions,
+    def set_subtitle(self, subtitle: str) -> None:
+        self._subtitle = subtitle
+        if self._subtitle_label is not None:
+            self._subtitle_label.configure(text=subtitle)
+
+    def add_action_button(self, text: str, command=None, icon_name: str | None = None,
+                          width: int = 0):
+        """Add a compact secondary button to the header's trailing edge."""
+        if self._header is None:
+            return None
+        if self._actions is None:
+            self._actions = ctk.CTkFrame(self._header, fg_color="transparent")
+            self._actions.grid(row=0, column=1, sticky="e")
+
+        image = None
+        if icon_name:
+            from ui.components.icon import icon_image
+
+            image = icon_image(icon_name, "text_secondary", 15)
+
+        kwargs = dict(
             text=text,
-            font=theme.ctk_font("small"),
-            fg_color=token_pair("surface_hover"),
-            hover_color=token_pair("border"),
-            text_color=token_pair("text"),
-            corner_radius=theme.radius("sm"),
-            height=24,
-            width=60,
+            image=image,
+            compound="left" if image else "text",
             command=command,
+            font=theme.ctk_font("small_bold"),
+            fg_color="transparent",
+            hover_color=token_pair("surface_hover"),
+            text_color=token_pair("text_secondary"),
+            corner_radius=theme.radius("sm"),
+            height=28,
+            border_width=0,
         )
-        btn.pack(side="right", padx=4)
-        return btn
+        if width:
+            kwargs["width"] = width
+        button = ctk.CTkButton(self._actions, **kwargs)
+        button.pack(side="right", padx=(8, 0))
+        return button
+
+
+__all__ = ["Card"]

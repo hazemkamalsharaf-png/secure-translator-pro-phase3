@@ -1,82 +1,80 @@
 ; =============================================================================
 ; Secure Translator Pro - Inno Setup Script
 ; =============================================================================
-; Build with: iscc installer.iss
-; Output: output\SecureTranslatorPro_Setup.exe
+; Build with: iscc /DMyAppVersion=2.1.0 installer.iss
+; Output: output\SecureTranslatorPro_<version>_Setup.exe
 ; =============================================================================
 
+#ifndef MyAppVersion
+  #define MyAppVersion "2.1.0"
+#endif
+#ifndef MyOutputBaseFilename
+  #define MyOutputBaseFilename "SecureTranslatorPro_2.1.0_Setup"
+#endif
+
 #define MyAppName "Secure Translator Pro"
-#define MyAppVersion "1.0.3"
 #define MyAppPublisher "Hazem Kamal Sharaf"
 #define MyAppURL "https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3"
 #define MyAppExeName "SecureTranslatorPro.exe"
 
 [Setup]
-; --- General Info ---
 AppId={{A3F8B2C1-D4E5-6789-ABCD-EF0123456789}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
+VersionInfoVersion={#MyAppVersion}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} Setup
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
 
-; --- Output Settings ---
+; --- Output ---
 DefaultDirName={autopf}\SecureTranslatorPro
 DefaultGroupName={#MyAppName}
 OutputDir=output
-OutputBaseFilename=SecureTranslatorPro_Setup
+OutputBaseFilename={#MyOutputBaseFilename}
+SetupIconFile=data\assets\app.ico
+LicenseFile=LICENSE
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+DisableProgramGroupPage=yes
+CloseApplications=yes
+RestartApplications=no
 
-; --- Binary Settings ---
+; --- Platform ---
 PrivilegesRequired=admin
-ArchitecturesAllowed=x64
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
-
-; --- UI Settings ---
+MinVersion=10.0
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; --- Main Application (from PyInstaller dist) ---
 Source: "dist\SecureTranslatorPro\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-; ; --- Note: Remove the following line if you don't apply application patches ---
-; Source: "output\*.patch"; DestDir: "{app}"; Flags: ignoreversion
+Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
+Source: "CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
-Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: quicklaunchicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
-[Code]
-function InitializeSetup(): Boolean;
-var
-  ResultCode: Integer;
-begin
-  Result := True;
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  ResultCode: Integer;
-begin
-  if CurStep = ssPostInstall then
-  begin
-    // Optional: Launch the application after installation
-    // ShellExec('open', ExpandConstant('{app}\{#MyAppExeName}'), '', '', SW_SHOW, ewNoWait, ResultCode);
-  end;
-end;
+[UninstallDelete]
+; User data lives in %LOCALAPPDATA%\SecureTranslatorPro and is intentionally kept
+; so a reinstall does not lose glossaries or translated documents.
+Type: filesandordirs; Name: "{app}\data\logs"

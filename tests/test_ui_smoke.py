@@ -1,0 +1,95 @@
+"""Smoke test that builds the real Tk window once and exercises the shell.
+
+A single Tk root per process is intentional: repeatedly creating and destroying
+interpreters makes Tcl's init.tcl lookup flaky on Windows.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+
+class TestMainWindowSmoke(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp_dir = tempfile.TemporaryDirectory()
+        config_path = os.path.join(cls.temp_dir.name, "config.json")
+
+        from data.config import ConfigManager
+        from ui.theme import ThemeManager, sync_appearance
+
+        cls.config = ConfigManager(config_path)
+        settings = cls.config.get_config()
+        settings["theme_mode"] = "dark"
+        cls.config.save(settings)
+        ThemeManager.get_instance().set_mode("dark")
+        sync_appearance("dark")
+
+        from ui.main_window import MainWindow
+
+        try:
+            cls.app = MainWindow(config_manager=cls.config)
+        except Exception as exc:  # no display / broken Tcl installation
+            raise unittest.SkipTest(f"Tk window unavailable: {exc}") from exc
+        cls.app.update()
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls.app.destroy()
+        except Exception:
+            pass
+        cls.temp_dir.cleanup()
+
+    def test_window_shell_and_tabs(self):
+        from ui.theme import ThemeManager
+
+        self.app.select_tab("translation")
+        self.app.update()
+        self.assertEqual(self.app.current_tab, "translation")
+        self.assertEqual(
+            set(self.app.sidebar.nav_items),
+            {"translation", "glossary", "settings", "about"},
+        )
+
+        for name in ("glossary", "settings", "about", "translation"):
+            self.app.select_tab(name)
+            self.app.update()
+            self.assertEqual(self.app.current_tab, name)
+            self.assertTrue(self.app.tabs[name].winfo_exists())
+
+        # Theme toggle round-trip.
+        start = ThemeManager.get_instance().mode
+        self.app.sidebar.toggle_theme()
+        self.app.update()
+        self.assertNotEqual(ThemeManager.get_instance().mode, start)
+        self.app.sidebar.toggle_theme()
+        self.app.update()
+        self.assertEqual(ThemeManager.get_instance().mode, start)
+
+        # Both engine API panels stay visible regardless of the selected mode.
+        self.app.select_tab("settings")
+        self.app.update()
+        settings_tab = self.app.tabs["settings"]
+        self.assertTrue(settings_tab.local_card.winfo_ismapped())
+        self.assertTrue(settings_tab.cloud_card.winfo_ismapped())
+        self.assertTrue(hasattr(settings_tab, "local_api_key_var"))
+        self.assertTrue(hasattr(settings_tab, "cloud_model_var"))
+
+        # Toast overlay shows and clears without leaking windows.
+        toast = self.app.tabs["translation"]._toast
+        toast.show("Test", "A short message", "success", duration=500)
+        self.app.update()
+        self.assertGreaterEqual(len(toast._toasts), 1)
+        toast.clear()
+        self.app.update()
+        self.assertEqual(toast._toasts, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

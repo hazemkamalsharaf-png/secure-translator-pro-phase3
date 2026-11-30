@@ -1,35 +1,81 @@
+"""Secure Translator Pro — application entry point."""
 
-import sys
+from __future__ import annotations
+
 import os
-from ui.main_window import MainWindow
-from ui.theme import ThemeManager, sync_appearance
-from ui.asset_path import data_dir
-from data.config import ConfigManager
+import sys
+import traceback
+
+# Make bundled and source runs resolve packages the same way.
+ROOT = os.path.dirname(os.path.abspath(__file__))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from paths import config_path, ensure_data_dirs  # noqa: E402
+from version import APP_NAME  # noqa: E402
 
 
-def _ensure_data_dirs():
-    """Create required data directories if they don't exist."""
-    base = data_dir()
-    for subdir in ("translated", "archived", "assets", "assets/icons", "assets/fonts"):
-        os.makedirs(os.path.join(base, subdir), exist_ok=True)
+def _install_exception_hook() -> None:
+    """Log uncaught exceptions and show them instead of dying silently."""
+    from core.logging_helper import AppLogger
+
+    logger = AppLogger.get_instance()
+
+    def handle(exc_type, exc_value, exc_tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+            return
+        message = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        logger.error(message)
+        try:
+            from tkinter import messagebox
+
+            messagebox.showerror(
+                APP_NAME,
+                "An unexpected error occurred. Details were written to the application log.\n\n"
+                f"{exc_value}",
+            )
+        except Exception:
+            pass
+
+    sys.excepthook = handle
 
 
-def main():
-    # Robust path resolution using __file__ instead of os.getcwd()
-    current_dir = os.path.dirname(os.path.abspath(__file__)) # project root
-    config_path = os.path.join(current_dir, "data", "config.json")
+def main() -> int:
+    try:
+        ensure_data_dirs()
+    except OSError as exc:
+        try:
+            from tkinter import messagebox
 
-    # Ensure all required directories exist
-    _ensure_data_dirs()
+            messagebox.showerror(
+                APP_NAME,
+                "The application cannot create its data folder.\n\n"
+                f"{exc}\n\nChoose a writable location by setting the LOCALAPPDATA "
+                "environment variable, then start the app again.",
+            )
+        except Exception:
+            print(f"Cannot create data folder: {exc}", file=sys.stderr)
+        return 1
 
-    # Load config and apply saved theme mode
-    config = ConfigManager(config_path)
+    _install_exception_hook()
+
+    from data.config import ConfigManager
+    from ui.main_window import MainWindow
+    from ui.theme import ThemeManager, sync_appearance
+
+    config = ConfigManager(config_path())
+
+    theme = ThemeManager.get_instance()
     theme_mode = config.get("theme_mode") or "dark"
-    ThemeManager.get_instance().set_mode(theme_mode)
+    theme.set_mode(theme_mode)
+    theme.set_scale(float(config.get("ui_scale") or 1.0))
     sync_appearance(theme_mode)
 
     app = MainWindow(config_manager=config)
     app.mainloop()
+    return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

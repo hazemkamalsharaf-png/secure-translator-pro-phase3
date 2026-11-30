@@ -1,14 +1,10 @@
-"""
-Styled button variants with hover and disabled states.
+"""Styled button variants with icon support and a loading state."""
 
-Usage:
-    btn = PrimaryButton(parent, text="Start", command=cb)
-    btn = SecondaryButton(parent, text="Cancel", command=cb)
-    btn = DangerButton(parent, text="Delete", command=cb)
-    btn = GhostButton(parent, text="Reset", command=cb)
-"""
+from __future__ import annotations
 
 import customtkinter as ctk
+
+from ui.components.icon import icon_image
 from ui.theme import ThemeManager, token_pair
 
 theme = ThemeManager.get_instance()
@@ -17,70 +13,82 @@ _ON_FILL = ("#ffffff", "#ffffff")
 
 
 class StyledButton(ctk.CTkButton):
-    """Base styled button with theme-aware colours."""
+    """Base button with theme-aware colours for each visual variant."""
 
     def __init__(self, master, text, command=None, variant="primary",
-                 font_name=None, height=36, width=None, **kwargs):
-        btn_font = theme.ctk_font("label", weight="bold") if font_name is None else ctk.CTkFont(
+                 font_name=None, height=38, width=None, icon_name=None,
+                 icon_token="text_on_primary", **kwargs):
+        self._variant = variant
+        self._icon_name = icon_name
+        self._icon_token = icon_token
+        self._loading = False
+        self._base_text = text
+
+        btn_font = theme.ctk_font("label_bold") if font_name is None else ctk.CTkFont(
             family=font_name, size=13, weight="bold"
         )
-        self._variant = variant
+        image = icon_image(icon_name, icon_token, 17) if icon_name else None
 
-        super().__init__(
-            master,
+        base = dict(
             text=text,
+            image=image,
+            compound="left" if image else "text",
             font=btn_font,
             height=height,
-            width=width,
             corner_radius=theme.radius("sm"),
             border_width=0,
             command=command,
-            **kwargs,
         )
+        if width is not None:
+            base["width"] = width
+        base.update(kwargs)
+        super().__init__(master, **base)
         self._set_colors(variant)
 
-    def _set_colors(self, variant="primary"):
+    # ------------------------------------------------------------------
+    def _set_colors(self, variant: str = "primary") -> None:
         border_width = 0
         border_color = token_pair("border")
 
         if variant == "primary":
-            fg = token_pair("primary")
-            hover = token_pair("primary_hover")
-            text = _ON_FILL
+            fg, hover, text = token_pair("primary"), token_pair("primary_hover"), _ON_FILL
         elif variant == "secondary":
-            fg = token_pair("surface")
-            hover = token_pair("surface_hover")
-            text = token_pair("text")
-            border_width = 1
+            fg, hover, text = token_pair("surface"), token_pair("surface_hover"), token_pair("text")
+            border_width, border_color = 1, token_pair("border")
+        elif variant == "subtle":
+            fg, hover, text = token_pair("surface_hover"), token_pair("surface_active"), token_pair("text")
         elif variant == "ghost":
-            fg = "transparent"
-            hover = token_pair("surface_hover")
-            text = token_pair("text")
+            fg, hover, text = "transparent", token_pair("surface_hover"), token_pair("text_secondary")
         elif variant == "danger":
-            fg = token_pair("danger")
-            hover = token_pair("danger_hover")
-            text = _ON_FILL
+            fg, hover, text = token_pair("danger"), token_pair("danger_hover"), _ON_FILL
         elif variant == "danger-ghost":
-            fg = "transparent"
-            hover = token_pair("danger_soft")
-            text = token_pair("danger")
+            fg, hover, text = "transparent", token_pair("danger_soft"), token_pair("danger")
+        elif variant == "success":
+            fg, hover, text = token_pair("success"), token_pair("primary_hover"), _ON_FILL
         else:
-            fg = token_pair("primary")
-            hover = token_pair("primary_hover")
-            text = _ON_FILL
+            fg, hover, text = token_pair("primary"), token_pair("primary_hover"), _ON_FILL
 
         self.configure(
             fg_color=fg,
             hover_color=hover,
             text_color=text,
-            text_color_disabled=token_pair("text_secondary"),
+            text_color_disabled=token_pair("text_muted"),
             border_width=border_width,
             border_color=border_color,
         )
 
-    def set_variant(self, variant):
+    def set_variant(self, variant: str) -> None:
         self._variant = variant
         self._set_colors(variant)
+
+    def set_loading(self, loading: bool, text: str | None = None) -> None:
+        """Disable the button and swap its label while a task runs."""
+        self._loading = loading
+        self.configure(
+            state="disabled" if loading else "normal",
+            text=(text or "Working…") if loading else self._base_text,
+            image=None if loading else (icon_image(self._icon_name, self._icon_token, 17) if self._icon_name else None),
+        )
 
 
 class PrimaryButton(StyledButton):
@@ -90,12 +98,14 @@ class PrimaryButton(StyledButton):
 
 class SecondaryButton(StyledButton):
     def __init__(self, master, text, command=None, **kwargs):
-        super().__init__(master, text, command, variant="secondary", **kwargs)
+        super().__init__(master, text, command, variant="secondary",
+                         icon_token="text_secondary", **kwargs)
 
 
 class GhostButton(StyledButton):
     def __init__(self, master, text, command=None, **kwargs):
-        super().__init__(master, text, command, variant="ghost", **kwargs)
+        super().__init__(master, text, command, variant="ghost",
+                         icon_token="text_muted", **kwargs)
 
 
 class DangerButton(StyledButton):
@@ -105,4 +115,22 @@ class DangerButton(StyledButton):
 
 class DangerGhostButton(StyledButton):
     def __init__(self, master, text, command=None, **kwargs):
-        super().__init__(master, text, command, variant="danger-ghost", **kwargs)
+        super().__init__(master, text, command, variant="danger-ghost",
+                         icon_token="danger", **kwargs)
+
+
+class SubtleButton(StyledButton):
+    def __init__(self, master, text, command=None, **kwargs):
+        super().__init__(master, text, command, variant="subtle",
+                         icon_token="text_secondary", **kwargs)
+
+
+__all__ = [
+    "StyledButton",
+    "PrimaryButton",
+    "SecondaryButton",
+    "GhostButton",
+    "DangerButton",
+    "DangerGhostButton",
+    "SubtleButton",
+]

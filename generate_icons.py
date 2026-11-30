@@ -1,74 +1,57 @@
-"""Generate placeholder PNG icons for sidebar navigation items.
-Creates light and dark variants for Translation, Glossary, and Settings."""
-from PIL import Image, ImageDraw
+"""Generate the application icon (``data/assets/app.ico``).
+
+The in-app navigation icons are drawn at runtime (see ``ui/icon_factory.py``);
+this script only produces the Windows icon used by the window and installer.
+"""
+
+from __future__ import annotations
+
 import os
 
-OUTPUT = r"E:\secure_translator_pro_backup_phase3\data\assets\icons"
-SIZE = (20, 20)
+from PIL import Image, ImageDraw
 
-def make_icon(name, draw_fn):
-    """Create a 20x20 PNG icon with both light and dark variants."""
-    os.makedirs(OUTPUT, exist_ok=True)
-    
-    # Light background
-    light = Image.new("RGBA", SIZE, (0, 0, 0, 0))
-    draw_fn(light, (80, 80, 90, 255))
-    light.save(os.path.join(OUTPUT, f"{name}_light.png"))
-    
-    # Dark background
-    dark = Image.new("RGBA", SIZE, (0, 0, 0, 0))
-    draw_fn(dark, (200, 210, 220, 255))
-    dark.save(os.path.join(OUTPUT, f"{name}_dark.png"))
-    
-    print(f"  ✓ {name} icons created")
+from ui.icon_factory import render_icon
+
+OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "assets")
+BACKGROUND = "#4f46e5"
+SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 
-# --- Book icon (Translation) ---
-def draw_book(img, color):
-    # Book shape
-    draw = ImageDraw.Draw(img)
-    # Left page
-    draw.polygon([(4, 4), (10, 4), (10, 17), (4, 17)], fill=color)
-    # Right page
-    draw.polygon([(10, 3), (16, 3), (16, 16), (10, 17)], fill=color)
-    # Spine
-    draw.rectangle([(9, 3), (11, 17)], fill=(0, 0, 0, 180))
+def build_icon(size: int = 256) -> Image.Image:
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    margin = max(1, size // 16)
+    draw.rounded_rectangle(
+        (margin, margin, size - margin, size - margin),
+        radius=size // 4,
+        fill=BACKGROUND,
+    )
+
+    glyph = render_icon("translate", "#ffffff", size)
+    if glyph is not None:
+        canvas.alpha_composite(glyph)
+
+    # Soft highlight in the top-left corner for depth.
+    highlight = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    highlight_draw = ImageDraw.Draw(highlight)
+    highlight_draw.ellipse(
+        (-size // 3, -size // 3, size // 2, size // 2),
+        fill=(255, 255, 255, 26),
+    )
+    canvas.alpha_composite(highlight)
+    return canvas
 
 
-# --- Glossary icon (Dictionary) ---
-def draw_glossary(img, color):
-    draw = ImageDraw.Draw(img)
-    # Book/Notebook shape
-    draw.rectangle([(3, 2), (17, 18)], outline=color, width=2)
-    draw.line([(10, 2), (10, 18)], fill=color, width=1)
-    # Lines on left
-    for y in range(6, 15, 3):
-        draw.line([(5, y), (8, y)], fill=color, width=1)
-    # Lines on right
-    for y in range(5, 15, 3):
-        draw.line([(12, y), (15, y)], fill=color, width=1)
+def main() -> None:
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    base = build_icon(256)
+    ico_path = os.path.join(OUTPUT_DIR, "app.ico")
+    base.save(ico_path, format="ICO", sizes=[(s, s) for s in SIZES])
+    png_path = os.path.join(OUTPUT_DIR, "app.png")
+    base.save(png_path, format="PNG")
+    print(f"Wrote {ico_path}")
+    print(f"Wrote {png_path}")
 
 
-# --- Settings icon (Gear) ---
-def draw_settings(img, color):
-    draw = ImageDraw.Draw(img)
-    cx, cy = 10, 10
-    r_out = 7
-    r_in = 4
-    
-    # Draw gear shape as circle with teeth
-    for angle in range(0, 360, 30):
-        rad = angle * 3.14159 / 180
-        x1 = cx + (r_in) * 0.9 * (1 if angle % 60 < 30 else 1.1) * (0.3 if angle % 60 < 15 else 0.7)
-        y1 = cy + (r_in) * 0.9 * (1 if angle % 60 < 30 else 1.1) * (0.3 if angle % 60 < 15 else 0.7)
-    
-    # Simplified: circle with inner hole
-    draw.ellipse([(3, 3), (17, 17)], outline=color, width=2)
-    draw.ellipse([(6, 6), (14, 14)], outline=color, width=2)
-    draw.ellipse([(8, 8), (12, 12)], fill=color)
-
-
-for name, draw_fn in [("book", draw_book), ("glossary", draw_glossary), ("settings", draw_settings)]:
-    make_icon(name, draw_fn)
-
-print("All icons generated successfully!")
+if __name__ == "__main__":
+    main()

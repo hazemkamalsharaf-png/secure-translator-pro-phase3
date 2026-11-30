@@ -1,197 +1,166 @@
-# =============================================================================
-# Secure Translator Pro - Build & Release Script
-# =============================================================================
-# This script automates the full build pipeline:
-# 1. PyInstaller build
-# 2. Inno Setup installer creation
-# 3. GitHub Release upload (optional)
-# =============================================================================
+"""Build the installer, a portable ZIP and (optionally) publish a GitHub release.
 
-import os
-import subprocess
-import shutil
-from datetime import datetime
-
-PROJECT_ROOT = os.path.abspath(os.path.dirname(__file__))
-DIST_DIR = os.path.join(PROJECT_ROOT, "dist")
-OUTPUT_DIR = os.path.join(PROJECT_ROOT, "output")
-APP_NAME = "SecureTranslatorPro"
-
-
-def run_command(cmd, cwd=None):
-    """Run a shell command and print output."""
-    print(f"\n>>> {' '.join(cmd)}")
-    result = subprocess.run(
-        cmd,
-        cwd=cwd or PROJECT_ROOT,
-        capture_output=False,
-        text=True
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"Command failed with exit code {result.returncode}")
-    return result
-
-
-def build_pyinstaller():
-    """Step 1: Build executable with PyInstaller."""
-    print("=" * 60)
-    print("Step 1/3: Building with PyInstaller...")
-    print("=" * 60)
-
-    run_command(["python", "build_app.py"])
-
-    # Verify build output
-    exe_path = os.path.join(DIST_DIR, APP_NAME, f"{APP_NAME}.exe")
-    if not os.path.exists(exe_path):
-        raise FileNotFoundError(f"Build failed: {exe_path} not found")
-
-    size_mb = os.path.getsize(exe_path) / (1024 * 1024)
-    print(f"\n✅ PyInstaller build complete!")
-    print(f"   Executable: {exe_path}")
-    print(f"   Size: {size_mb:.2f} MB")
-
-
-def create_installer():
-    """Step 2: Create installer with Inno Setup."""
-    print("\n" + "=" * 60)
-    print("Step 2/3: Creating installer with Inno Setup...")
-    print("=" * 60)
-
-    # Create output directory
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-
-    # Run Inno Setup Compiler (iscc.exe)
-    iscc_path = r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-
-    if not os.path.exists(iscc_path):
-        print(f"\n⚠️  Inno Setup not found at: {iscc_path}")
-        print("   Please install Inno Setup from: https://jrsoftware.org/isdl.php")
-        print("   Or manually run: iscc installer.iss")
-        return
-
-    run_command([iscc_path, "installer.iss"])
-
-    # Find the setup executable
-    setup_exe = os.path.join(OUTPUT_DIR, f"{APP_NAME}_Setup.exe")
-    if os.path.exists(setup_exe):
-        size_mb = os.path.getsize(setup_exe) / (1024 * 1024)
-        print(f"\n✅ Installer created successfully!")
-        print(f"   Setup: {setup_exe}")
-        print(f"   Size: {size_mb:.2f} MB")
-    else:
-        # List what's in output dir
-        files = os.listdir(OUTPUT_DIR)
-        print(f"\n⚠️  Installer build may have failed.")
-        print(f"   Output directory contents: {files}")
-
-
-def create_github_release():
-    """Step 3 (Optional): Create GitHub Release."""
-    print("\n" + "=" * 60)
-    print("Step 3/3: Creating GitHub Release...")
-    print("=" * 60)
-
-    # Check for gh CLI
-    try:
-        run_command(["gh", "--version"])
-    except RuntimeError:
-        print("\n⚠️  GitHub CLI (gh) not found.")
-        print("   Install from: https://cli.github.com/")
-        print("   Or manually create release at:")
-        print("   https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/new")
-        return
-
-    # Login check
-    try:
-        run_command(["gh", "auth", "status"])
-    except RuntimeError:
-        print("\n⚠️  Not logged into GitHub CLI.")
-        print("   Run: gh auth login")
-        return
-
-    version = "v1.0.0"
-    tag_name = version
-    release_name = f"Secure Translator Pro {version}"
-    description = f"""First stable release of Secure Translator Pro.
-
-**Features:**
-- 4-agent translation architecture (Style Profiler, Drafting, Critic, Cultural)
-- Smart glossary filtering with context awareness
-- RTL language support
-- Cloud model selector
-- Automatic recovery system
-- Dark/Light theme support
-- Professional UI with CustomTkinter
-
-**Installation:**
-Run `SecureTranslatorPro_Setup.exe` for automatic installation.
-
-**Requirements:**
-- Windows 10/11 (64-bit)
-- Python 3.11+ (for source development)
+Usage:
+    python build_release.py               # build EXE + installer + portable ZIP
+    python build_release.py --github      # …and publish the GitHub release
+    python build_release.py --skip-build  # reuse the existing dist/ folder
 """
 
-    # Create release
-    run_command([
-        "gh", "release", "create",
-        tag_name,
-        "--title", release_name,
-        "--notes", description,
-        "--prerelease"  # Mark as prerelease since it's v1.0.0
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+
+from version import APP_NAME, APP_SLUG, APP_VERSION, APP_VERSION_TAG, REPO_OWNER, REPO_NAME
+
+PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+DIST_DIR = os.path.join(PROJECT_ROOT, "dist", APP_SLUG)
+OUTPUT_DIR = os.path.join(PROJECT_ROOT, "output")
+SETUP_NAME = f"{APP_SLUG}_{APP_VERSION}_Setup"
+SETUP_PATH = os.path.join(OUTPUT_DIR, f"{SETUP_NAME}.exe")
+PORTABLE_PATH = os.path.join(OUTPUT_DIR, f"{APP_SLUG}_{APP_VERSION}_portable.zip")
+ISCC_CANDIDATES = [
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Inno Setup 6", "ISCC.exe"),
+    r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    r"C:\Program Files\Inno Setup 6\ISCC.exe",
+    "/usr/bin/iscc",
+]
+
+
+def _run(command: list[str], cwd: str | None = None) -> None:
+    print("\n>>>", " ".join(command))
+    subprocess.run(command, check=True, cwd=cwd or PROJECT_ROOT)
+
+
+def find_iscc() -> str | None:
+    for path in ISCC_CANDIDATES:
+        if path and os.path.exists(path):
+            return path
+    found = shutil.which("iscc") or shutil.which("ISCC")
+    return found
+
+
+def build_app() -> None:
+    from build_app import build
+
+    build(clean_first=True)
+
+
+def build_installer() -> str | None:
+    iscc = find_iscc()
+    if not iscc:
+        print("Inno Setup (ISCC.exe) was not found — skipping the installer.")
+        print("Install it from https://jrsoftware.org/isdl.php and run this script again.")
+        return None
+
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    _run([
+        iscc,
+        f"/DMyAppVersion={APP_VERSION}",
+        f"/DMyOutputBaseFilename={SETUP_NAME}",
+        os.path.join(PROJECT_ROOT, "installer.iss"),
     ])
-
-    # Upload installer
-    setup_exe = os.path.join(OUTPUT_DIR, f"{APP_NAME}_Setup.exe")
-    if os.path.exists(setup_exe):
-        run_command([
-            "gh", "release", "upload",
-            tag_name,
-            setup_exe
-        ])
-        print(f"\n✅ Uploaded: {setup_exe}")
-
-    # Upload source distribution (optional)
-    dist_folder = os.path.join(DIST_DIR, APP_NAME)
-    if os.path.isdir(dist_folder):
-        zip_name = f"{APP_NAME}_{version}_portable.zip"
-        zip_path = os.path.join(OUTPUT_DIR, zip_name)
-
-        print(f"\n📦 Creating portable ZIP: {zip_name}")
-        shutil.make_archive(zip_path.replace(".zip", ""), "zip", dist_folder)
-        run_command([
-            "gh", "release", "upload",
-            tag_name,
-            zip_path
-        ])
-        print(f"✅ Uploaded: {zip_path}")
-
-    print(f"\n🎉 Release created: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/{tag_name}")
+    return SETUP_PATH if os.path.exists(SETUP_PATH) else None
 
 
-def main():
-    """Run the full build pipeline."""
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    print(f"🚀 Build started at {timestamp}")
-    print(f"   Project: {PROJECT_ROOT}\n")
+def build_portable() -> str:
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    if os.path.exists(PORTABLE_PATH):
+        os.remove(PORTABLE_PATH)
+    base = PORTABLE_PATH[:-4]
+    shutil.make_archive(base, "zip", root_dir=os.path.dirname(DIST_DIR),
+                        base_dir=APP_SLUG)
+    return PORTABLE_PATH
+
+
+def release_notes() -> str:
+    """Extract the current version's section from CHANGELOG.md."""
+    changelog = os.path.join(PROJECT_ROOT, "CHANGELOG.md")
+    fallback = (
+        f"{APP_NAME} {APP_VERSION_TAG}\n\n"
+        "Modernised interface, safer configuration handling, DOCX input, "
+        "thread-safe UI updates and a much smaller installer."
+    )
+    if not os.path.exists(changelog):
+        return fallback
+    with open(changelog, encoding="utf-8") as handle:
+        text = handle.read()
+    pattern = re.compile(
+        r"^##\s*\[?" + re.escape(APP_VERSION) + r"\]?.*?$(.*?)(?=^##\s)",
+        re.MULTILINE | re.DOTALL,
+    )
+    match = pattern.search(text)
+    if not match:
+        return fallback
+    body = match.group(1).strip()
+    header = f"{APP_NAME} {APP_VERSION_TAG}\n\n"
+    return header + body
+
+
+def publish_release(assets: list[str]) -> None:
+    tag = APP_VERSION_TAG
+    title = f"{APP_NAME} {APP_VERSION_TAG}"
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as handle:
+        handle.write(release_notes())
+        notes_path = handle.name
 
     try:
-        # Step 1: PyInstaller
-        build_pyinstaller()
+        existing = subprocess.run(
+            ["gh", "release", "view", tag, "-R", f"{REPO_OWNER}/{REPO_NAME}"],
+            capture_output=True, text=True,
+        )
+        if existing.returncode == 0:
+            print(f"Release {tag} exists — updating notes and assets.")
+            _run(["gh", "release", "edit", tag, "-R", f"{REPO_OWNER}/{REPO_NAME}",
+                  "--title", title, "--notes-file", notes_path])
+        else:
+            _run(["gh", "release", "create", tag, "-R", f"{REPO_OWNER}/{REPO_NAME}",
+                  "--title", title, "--notes-file", notes_path, "--target", "master"])
 
-        # Step 2: Inno Setup Installer
-        create_installer()
+        if assets:
+            _run(["gh", "release", "upload", tag, "-R", f"{REPO_OWNER}/{REPO_NAME}",
+                  "--clobber", *assets])
+        print(f"Release: https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/tag/{tag}")
+    finally:
+        try:
+            os.remove(notes_path)
+        except OSError:
+            pass
 
-        # Step 3: GitHub Release (uncomment if ready)
-        # create_github_release()
 
-        print("\n" + "=" * 60)
-        print("✅ Build pipeline complete!")
-        print("=" * 60)
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--github", action="store_true", help="publish the GitHub release")
+    parser.add_argument("--skip-build", action="store_true", help="reuse dist/")
+    args = parser.parse_args()
 
-    except Exception as e:
-        print(f"\n❌ Build failed: {e}")
-        raise
+    started = datetime.now()
+    print(f"Building {APP_NAME} {APP_VERSION} at {started:%Y-%m-%d %H:%M}")
+
+    if not args.skip_build:
+        build_app()
+    if not os.path.exists(os.path.join(DIST_DIR, f"{APP_SLUG}.exe")):
+        raise FileNotFoundError("No build found in dist/. Run without --skip-build.")
+
+    installer = build_installer()
+    portable = build_portable()
+    print(f"\nPortable ZIP: {portable} ({os.path.getsize(portable) / 1048576:.1f} MB)")
+    if installer:
+        print(f"Installer:    {installer} ({os.path.getsize(installer) / 1048576:.1f} MB)")
+
+    if args.github:
+        assets = [path for path in (installer, portable) if path]
+        publish_release(assets)
+
+    print(f"Done in {(datetime.now() - started).seconds}s")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

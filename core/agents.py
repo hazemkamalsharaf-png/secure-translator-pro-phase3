@@ -1,6 +1,8 @@
+import threading
 import time
+
 import requests
-import google.generativeai as genai
+
 from core.logging_helper import AppLogger
 from core.text_utils import extract_translation, strip_markdown, strip_thinking
 
@@ -9,7 +11,39 @@ logger = AppLogger.get_instance()
 
 class OutputTruncatedError(Exception):
     """Raised when an LLM output is cut off due to token limits."""
-    pass
+
+    def __init__(self, message: str, partial: str = ""):
+        super().__init__(message)
+        self.partial = partial
+
+
+_GEMINI_LOAD_ERROR = None
+
+
+def _load_gemini():
+    """Import a Gemini SDK lazily so the app starts without cloud packages.
+
+    Prefers the current ``google-genai`` SDK and falls back to the legacy
+    ``google-generativeai`` package.
+    """
+    global _GEMINI_LOAD_ERROR
+    try:
+        from google import genai as new_sdk  # type: ignore
+
+        return "new", new_sdk
+    except Exception:
+        pass
+    try:
+        import google.generativeai as legacy_sdk  # type: ignore
+
+        return "legacy", legacy_sdk
+    except Exception as exc:  # noqa: BLE001
+        _GEMINI_LOAD_ERROR = str(exc)
+        raise RuntimeError(
+            "Cloud translation needs the Gemini SDK. Install it with: "
+            "pip install google-generativeai"
+        ) from exc
+
 
 
 LANG_NAMES = {
@@ -71,9 +105,10 @@ _OUTPUT_CONTRACT = (
 
 
 class AgentOrchestrator:
-    def __init__(self, config_manager):
+    def __init__(self, config_manager, stop_event: threading.Event | None = None):
         """
         config_manager: An instance of ConfigManager
+        stop_event: optional event used to abort between model calls
         """
         self.config_manager = config_manager
         self.config = config_manager.config
@@ -82,6 +117,8 @@ class AgentOrchestrator:
         self.session = requests.Session()
         self.session.headers.update({"Content-Type": "application/json"})
         self._configured_gemini_key = None
+        self._new_client = None
+        self.stop_event = stop_event or threading.Event()
         # Added to every call's temperature. The engine raises it on retries so a failing chunk is not
         # re-run with the exact same settings (which tends to fail the exact same way).
         self.temperature_offset = 0.0
@@ -115,6 +152,8 @@ class AgentOrchestrator:
 
     # ── LLM transport ───────────────────────────────────────────────────────
     def _call_llm(self, system_prompt, user_prompt, temperature=0.3):
+        if self.stop_event.is_set():
+            raise RuntimeError("Translation stopped by the user.")
         temperature = min(1.0, temperature + self.temperature_offset)
         if hasattr(self.config_manager, "get_config"):
             self.config = self.config_manager.get_config()
@@ -130,6 +169,12 @@ class AgentOrchestrator:
         base_url = settings.get("base_url", "http://localhost:1234/v1").strip().rstrip('/')
         url = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
         model = settings.get("model_name", "local-model")
+        local_api_key = (settings.get("api_key") or "").strip()
+        request_headers = {}
+        if local_api_key:
+            # Optional bearer token: LM Studio ignores it, but authenticated
+            # OpenAI-compatible servers (Ollama proxies, vLLM, LiteLLM) need it.
+            request_headers["Authorization"] = f"Bearer {local_api_key}"
 
         payload = {
             "model": model,
@@ -153,16 +198,23 @@ class AgentOrchestrator:
 
         last_error = None
         for attempt in range(max_retries + 1):
+            if self.stop_event.is_set():
+                raise RuntimeError("Translation stopped by the user.")
             try:
                 logger.debug(
                     f"LLM request attempt {attempt + 1}/{max_retries + 1} → {url} "
                     f"(model={model}, timeout={timeout}s)"
                 )
-                response = self.session.post(url, json=payload, timeout=timeout)
+                response = self.session.post(url, json=payload, timeout=timeout,
+                                             headers=request_headers or None)
 
                 try:
                     data = response.json()
                 except ValueError:
+                    if response.status_code >= 500 and attempt < max_retries:
+                        last_error = f"Non-JSON server response ({response.status_code})"
+                        time.sleep(2 * (attempt + 1))
+                        continue
                     raise RuntimeError(f"Local LLM Error: Received non-JSON response. Status: {response.status_code}")
 
                 if response.status_code == 200:
@@ -170,38 +222,43 @@ class AgentOrchestrator:
                         choice = data['choices'][0]
                         message = choice.get('message', {})
                         if choice.get('finish_reason') == 'length':
-                            err = OutputTruncatedError(
-                                "Model output was cut off (token limit reached). Increase the context "
-                                "length / max_tokens in LM Studio or reduce the chunk size."
-                            )
-                            # Keep what the model produced so the engine can dump it for diagnosis
-                            # (endless reasoning vs. a repetition loop look very different).
                             reasoning = message.get('reasoning_content') or ""
-                            err.partial = (f"[REASONING]\n{reasoning}\n\n" if reasoning else "") + \
-                                          f"[CONTENT]\n{message.get('content') or ''}"
-                            raise err
+                            partial = (f"[REASONING]\n{reasoning}\n\n" if reasoning else "") + \
+                                      f"[CONTENT]\n{message.get('content') or ''}"
+                            raise OutputTruncatedError(
+                                "Model output was cut off (token limit reached). Increase the context "
+                                "length / max_tokens in LM Studio or reduce the chunk size.",
+                                partial=partial,
+                            )
                         return (message.get('content') or "").strip()
                     elif 'error' in data:
                         logger.error(f"LM Studio error detail: {data['error']}")
-                        raise RuntimeError(f"LM Studio Refused the prompt: {data['error']}")
+                        raise RuntimeError(f"LM Studio refused the prompt: {data['error']}")
                     else:
                         raise RuntimeError("Received a 200 OK, but no 'choices' or 'error' key found in JSON.")
                 else:
                     error_msg = data.get('error', response.text)
+                    if response.status_code >= 500 and attempt < max_retries:
+                        last_error = f"Server error ({response.status_code}): {error_msg}"
+                        logger.warning(f"Local server error — retrying ({attempt + 1}/{max_retries})…")
+                        time.sleep(2 * (attempt + 1))
+                        continue
                     raise RuntimeError(f"Local LLM Error ({response.status_code}): {error_msg}")
 
             except requests.exceptions.Timeout:
                 last_error = f"Request timed out after {timeout}s"
                 if attempt < max_retries:
-                    logger.warning(f"Timeout — retrying ({attempt + 1}/{max_retries})...")
+                    logger.warning(f"Timeout — retrying ({attempt + 1}/{max_retries})…")
                     continue
                 raise RuntimeError(f"LLM request timed out: {last_error}. Try increasing the timeout in settings.")
             except requests.exceptions.ConnectionError:
                 last_error = "Connection failed — is LM Studio running?"
                 if attempt < max_retries:
-                    logger.warning(f"Connection error — retrying ({attempt + 1}/{max_retries})...")
+                    logger.warning(f"Connection error — retrying ({attempt + 1}/{max_retries})…")
                     continue
                 raise RuntimeError(f"Cannot connect to LLM server: {last_error}. Ensure LM Studio server is running.")
+            except OutputTruncatedError:
+                raise
             except RuntimeError:
                 # Non-retryable (LM Studio refusal, truncated output, bad JSON)
                 raise
@@ -210,55 +267,93 @@ class AgentOrchestrator:
 
     def _call_cloud_gemini(self, system_prompt, user_prompt, temperature=0.3):
         settings = self.config.get("cloud_settings", {})
-        api_key = settings.get("api_key")
+        api_key = (settings.get("api_key") or "").strip()
         if not api_key:
-            raise RuntimeError("Cloud API Key is missing in Settings.")
+            raise RuntimeError("Cloud API key is missing. Add it in Settings → Cloud model.")
 
         model_name = settings.get("model_name") or "gemini-2.5-flash"
         max_retries = int(settings.get("max_retries", 2))
+        max_output_tokens = int(settings.get("max_output_tokens", 0) or 0)
         provider = settings.get("provider", "gemini")
-        logger.debug(f"Cloud LLM request (provider={provider}, model={model_name})")
+        sdk_kind, sdk = _load_gemini()
+        logger.debug(f"Cloud LLM request (sdk={sdk_kind}, provider={provider}, model={model_name})")
 
-        if self._configured_gemini_key != api_key:
-            genai.configure(api_key=api_key)
-            self._configured_gemini_key = api_key
+        if sdk_kind == "new":
+            if self._configured_gemini_key != api_key or self._new_client is None:
+                self._new_client = sdk.Client(api_key=api_key)
+                self._configured_gemini_key = api_key
+        else:
+            if self._configured_gemini_key != api_key:
+                sdk.configure(api_key=api_key)
+                self._configured_gemini_key = api_key
 
         for attempt in range(max_retries + 1):
+            if self.stop_event.is_set():
+                raise RuntimeError("Translation stopped by the user.")
             try:
-                # The system prompt is sent as a real system instruction (it used to be pasted
-                # in front of the user prompt). Creating the model object is cheap — no network call.
-                try:
-                    model = genai.GenerativeModel(model_name, system_instruction=system_prompt)
-                    prompt = user_prompt
-                except TypeError:  # very old SDK without system_instruction
-                    model = genai.GenerativeModel(model_name)
-                    prompt = f"{system_prompt}\n\n{user_prompt}"
+                if sdk_kind == "new":
+                    from google.genai import types  # type: ignore
 
-                response = model.generate_content(prompt, generation_config={"temperature": temperature})
+                    config = types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        temperature=temperature,
+                    )
+                    if max_output_tokens:
+                        config.max_output_tokens = max_output_tokens
+                    response = self._new_client.models.generate_content(
+                        model=model_name, contents=user_prompt, config=config
+                    )
+                    try:
+                        text = response.text
+                    except Exception as exc:  # blocked or empty candidate
+                        raise RuntimeError(
+                            f"Gemini returned no text (blocked by a safety filter or empty): {exc}"
+                        ) from exc
+                else:
+                    try:
+                        model = sdk.GenerativeModel(model_name, system_instruction=system_prompt)
+                        prompt = user_prompt
+                    except TypeError:  # very old SDK without system_instruction
+                        model = sdk.GenerativeModel(model_name)
+                        prompt = f"{system_prompt}\n\n{user_prompt}"
 
-                cand = response.candidates[0] if getattr(response, "candidates", None) else None
-                if cand is not None and "MAX_TOKENS" in str(getattr(cand, "finish_reason", "")):
-                    raise OutputTruncatedError("Gemini output was cut off (MAX_TOKENS).")
-                try:
-                    text = response.text
-                except ValueError:
-                    fb = getattr(response, "prompt_feedback", None)
-                    raise RuntimeError(f"Gemini returned no text (blocked by a safety filter or empty). {fb or ''}")
+                    generation_config = {"temperature": temperature}
+                    if max_output_tokens:
+                        generation_config["max_output_tokens"] = max_output_tokens
+                    response = model.generate_content(prompt, generation_config=generation_config)
+
+                    candidate = response.candidates[0] if getattr(response, "candidates", None) else None
+                    if candidate is not None and "MAX_TOKENS" in str(getattr(candidate, "finish_reason", "")):
+                        raise OutputTruncatedError("Gemini output was cut off (MAX_TOKENS).")
+                    try:
+                        text = response.text
+                    except ValueError:
+                        feedback = getattr(response, "prompt_feedback", None)
+                        raise RuntimeError(
+                            f"Gemini returned no text (blocked by a safety filter or empty). {feedback or ''}"
+                        )
+
                 logger.info(f"Cloud LLM response received (model={model_name})")
-                return text.strip()
+                return (text or "").strip()
 
             except OutputTruncatedError:
                 raise
-            except Exception as e:
-                msg = str(e)
-                transient = any(k in msg for k in (
-                    "429", "500", "502", "503", "504", "timed out", "Deadline", "UNAVAILABLE", "ResourceExhausted"))
+            except Exception as exc:  # noqa: BLE001 - classify and retry
+                message = str(exc)
+                transient = any(
+                    key in message
+                    for key in ("429", "500", "502", "503", "504", "timed out", "Deadline",
+                                "UNAVAILABLE", "ResourceExhausted")
+                )
                 if transient and attempt < max_retries:
                     wait = 2 * (attempt + 1)
-                    logger.warning(f"Gemini transient error, retrying in {wait}s ({attempt + 1}/{max_retries}): {msg[:120]}")
+                    logger.warning(
+                        f"Gemini transient error, retrying in {wait}s "
+                        f"({attempt + 1}/{max_retries}): {message[:120]}"
+                    )
                     time.sleep(wait)
                     continue
-                raise RuntimeError(f"Gemini API Error (model={model_name}): {msg}")
+                raise RuntimeError(f"Gemini API error (model={model_name}): {message}")
 
     # ── Agent 0: Document Style & Voice Profiler (runs ONCE per file) ───────
     def run_style_profiler_agent(self, sample_text, custom_persona=""):

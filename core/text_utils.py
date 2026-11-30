@@ -147,20 +147,38 @@ def chunk_hash(chunk):
 
 
 def load_progress(path):
+    """Read a JSONL checkpoint file. Corrupt lines are ignored, never fatal."""
     done = {}
-    if path and os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    rec = json.loads(line)
-                    done[rec["idx"]] = rec
-                except (ValueError, KeyError):
-                    continue
+    if not path or not os.path.exists(path):
+        return done
+    try:
+        handle = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return done
+    with handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+                index = int(record["idx"])
+                if isinstance(record, dict):
+                    done[index] = record
+            except (ValueError, KeyError, TypeError):
+                continue
     return done
 
 
 def append_progress(path, idx, chunk, text, validated):
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(
-            {"idx": idx, "hash": chunk_hash(chunk), "text": text, "validated": bool(validated)},
-            ensure_ascii=False) + "\n")
+    """Append one checkpoint record (creates the parent directory if needed)."""
+    try:
+        directory = os.path.dirname(os.path.abspath(path))
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(
+                {"idx": idx, "hash": chunk_hash(chunk), "text": text, "validated": bool(validated)},
+                ensure_ascii=False) + "\n")
+    except OSError:
+        pass

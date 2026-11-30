@@ -1,35 +1,42 @@
-"""
-Section header — decorative divider with a title label.
+"""Section header — title, optional subtitle and a trailing action slot."""
 
-Usage:
-    header = SectionHeader(frame, "Local Model Settings")
-    header.pack(fill="x", pady=(16, 4))
-"""
+from __future__ import annotations
 
 import customtkinter as ctk
+
 from ui.theme import ThemeManager, token_pair
 
 theme = ThemeManager.get_instance()
 
 
 class SectionHeader(ctk.CTkFrame):
-    """A section divider with a title and subtle bottom border."""
+    """A lightweight titled divider used inside long forms."""
 
-    def __init__(self, master, title: str):
-        super().__init__(master, fg_color="transparent", height=36)
+    def __init__(self, master, title: str, subtitle: str | None = None):
+        super().__init__(master, fg_color="transparent")
         self.grid_columnconfigure(0, weight=1)
 
-        # Title label
-        lbl = ctk.CTkLabel(
+        ctk.CTkLabel(
             self,
             text=title,
-            font=theme.ctk_font("label"),
-            text_color=token_pair("text"),
+            font=theme.ctk_font("section"),
+            text_color=token_pair("text_muted"),
             anchor="w",
-        )
-        lbl.grid(row=0, column=0, padx=0, pady=8, sticky="w")
+        ).grid(row=0, column=0, sticky="ew", pady=(0, 6))
 
-        # Bottom line
-        line = ctk.CTkFrame(self, fg_color=token_pair("border"), height=1, corner_radius=0)
-        line.grid(row=1, column=0, sticky="ew", pady=(0, 0))
-        self.grid_rowconfigure(1, weight=0)
+        if subtitle:
+            ctk.CTkLabel(
+                self,
+                text=subtitle,
+                font=theme.ctk_font("small"),
+                text_color=token_pair("text_muted"),
+                anchor="w",
+            ).grid(row=1, column=0, sticky="ew")
+
+        self._line = ctk.CTkFrame(
+            self, height=1, fg_color=token_pair("border_light"), corner_radius=0
+        )
+        self._line.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+
+
+__all__ = ["SectionHeader"]

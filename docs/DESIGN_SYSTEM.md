@@ -1,794 +1,275 @@
-# 🎨 SecureTranslator Design System
+# Design System — Secure Translator Pro 2.1.0
 
-**A production-ready desktop UI design system built on CustomTkinter.**
-
-This document captures the complete visual language, architecture patterns, and reusable component conventions used in **SecureTranslator Pro**. Apply it whenever you build another modern, organized, and polished desktop app.
-
----
-
-## Table of Contents
-
-1. [Philosophy & Principles](#philosophy--principles)
-2. [Architecture Overview](#architecture-overview)
-3. [Design Tokens](#design-tokens)
-4. [Color System](#color-system)
-5. [Typography System](#typography-system)
-6. [Spacing & Radius Scale](#spacing--radius-scale)
-7. [Layout Patterns](#layout-patterns)
-8. [Component Library](#component-library)
-9. [Tab/Page Patterns](#tabpage-patterns)
-10. [Animation & Interaction](#animation--interaction)
-11. [File Structure Convention](#file-structure-convention)
-12. [How to Reuse This System](#how-to-reuse-this-system)
+The interface is built with CustomTkinter and one small design system. Every
+visual decision lives in `ui/theme.py`, every reusable shell in
+`ui/components/`, and every visible string in `ui/strings.py`. This document
+describes the rules so new screens stay consistent.
 
 ---
 
-## Philosophy & Principles
+## 1. Principles
 
-### Core Design Values
-
-| Principle | Description |
-|-----------|-------------|
-| **Token-Based Everything** | Zero hard-coded colors, sizes, or fonts in widgets. Every value goes through theme tokens. |
-| **Card-Centric Layouts** | Content is always grouped into `Card` components with consistent elevation and padding. |
-| **Dual Theme Native** | Light & Dark themes are first-class citizens — not an afterthought. Every token has a `(light, dark)` pair. |
-| **Component Composition** | Complex UIs are built by composing small, single-responsibility components (`Card`, `Button`, `Badge`, `Toast`). |
-| **No Global State Pollution** | Theme is a singleton manager. Tabs don't know about each other. Data layer is isolated from UI layer. |
-
-### Design Language
-
-- **Modern & Clean**: Minimal borders, generous whitespace, soft rounded corners (14px for cards).
-- **Professional Palette**: Indigo primary (`#4f46e5` / `#6366f1`), muted secondary text, semantic colors for feedback.
-- **Dark Sidebar Contrast**: A persistent dark sidebar (`#10172a` light mode / `#080d1a` dark mode) creates a strong visual anchor regardless of theme.
-- **Consistent Elevation**: 3 surface layers — background → surface (cards) → elevated (overlays, toasts).
+1. **Calm, literary, private.** Deep navy surfaces, a single indigo accent, and
+   generous whitespace. The text — not the chrome — is the hero.
+2. **One source of truth.** Widgets never hard-code a colour, radius or font.
+   They ask `theme` (tokens) or use a component.
+3. **Light and dark are equal citizens.** Colours are passed as
+   `(light, dark)` pairs, so `ctk.set_appearance_mode()` restyles everything.
+4. **RTL is expected.** Arabic is a first-class target: the app loads IBM Plex
+   Sans Arabic and Word output sets paragraph `bidi` for Arabic.
+5. **No dead ends.** Loading, empty, error and success states are designed for
+   every flow.
 
 ---
 
-## Architecture Overview
+## 2. Colour tokens
 
-```
-main.py
-├── main_window.py          ← App shell (grid layout, sidebar + content area)
-├── ui/
-│   ├── theme.py            ← Design tokens, ThemeManager singleton
-│   ├── strings.py          ← UI text catalog (i18n-ready)
-│   ├── asset_path.py       ← Dev & PyInstaller path resolution
-│   ├── icon_factory.py     ← Programmatic SVG-style icons (Pillow)
-│   ├── sidebar.py          ← Navigation sidebar component
-│   └── components/         ← Reusable UI primitives
-│       ├── card.py         ← Elevated content panel with title + body_frame
-│       ├── button.py       ← Primary / Secondary / Danger / Ghost variants
-│       ├── badge.py        ← Status indicator (idle, running, done, error...)
-│       ├── toast.py        ← Non-blocking notification overlay
-│       ├── section_header.py ← Section divider with decorative line
-│       └── nav_item.py     ← Sidebar nav item (icon + label, hover/active states)
-└── ui/tabs/                ← Each tab = one self-contained class
-    ├── translation_tab.py  ← Main workspace (file upload → translate)
-    ├── glossary_tab.py     ← Term management (add/search/delete table)
-    └── settings_tab.py     ← Configuration (language, engine mode, API keys)
-```
+Defined in `THEMES` (`ui/theme.py`). Access with `token_pair("name")` for
+widgets (automatic swap) or `theme.color("name")` for a resolved value.
 
-### Key Architectural Patterns
+### Surfaces
 
-1. **Singleton ThemeManager**: `ThemeManager.get_instance()` — provides color tokens, fonts, spacing helpers. Cached CTkFont objects avoid recreation.
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `bg` | `#f4f6fb` | `#0a0f1e` | Page background |
+| `bg_alt` | `#eef1f8` | `#0d1426` | Alternate page bands |
+| `surface` | `#ffffff` | `#121a2e` | Cards |
+| `surface_hover` | `#f1f4fa` | `#19233c` | Row hover / zebra rows |
+| `surface_active` | `#e8ecf6` | `#202c49` | Pressed / selected |
+| `elevated` | `#ffffff` | `#16203a` | Popovers, elevated cards |
+| `input` | `#fbfcff` | `#0e1629` | Entry, combo, text box |
+| `border` | `#dde3ee` | `#243153` | Card and input border |
+| `border_strong` | `#c9d2e3` | `#324263` | Emphasised border |
+| `border_light` | `#eaeef6` | `#1c2742` | Inner dividers |
 
-2. **Constructor Contract Pattern**: Every component declares its expected constructor signature in a docstring:
-   ```python
-   # Card(parent, title="Section", padding="md")
-   # Button(parent, text="Label", command=cb)
-   # TranslationTab(parent, config_manager)
-   ```
+### Brand and status
 
-3. **Transparent Parent Frames**: Container frames use `fg_color="transparent"` to inherit parent background — avoids color mismatch at boundaries.
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `primary` | `#4f46e5` | `#6366f1` | Primary action, active nav |
+| `primary_hover` | `#4338ca` | `#818cf8` | Hover |
+| `primary_soft` | `#eef2ff` | `#1e1b4b` | Badge / icon chip background |
+| `primary_text` | `#3730a3` | `#c7d2fe` | Text on soft primary |
+| `accent` | `#0ea5e9` | `#38bdf8` | Informational accents |
+| `success` | `#15803d` | `#4ade80` | Completed |
+| `warning` | `#b45309` | `#fbbf24` | Cancelled / attention |
+| `danger` | `#dc2626` | `#f87171` | Errors and destructive actions |
+| `info` | `#0369a1` | `#7dd3fc` | Neutral information |
 
-4. **`token_pair()` Helper**: Returns `(light_color, dark_color)` tuple. CustomTkinter automatically swaps based on `appearance_mode`. This is the single most important pattern in the codebase.
+### Text
 
-5. **Callback-Based Communication**: Tabs communicate with core logic via callbacks (not direct imports):
-   ```python
-   progress_callback(current, total, status)
-   error_callback(message)
-   completion_callback(output_path)
-   ```
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `text` | `#0f172a` | `#f8fafc` | Primary text |
+| `text_secondary` | `#475569` | `#cbd5e1` | Body / labels |
+| `text_muted` | `#6b7a90` | `#94a3b8` | Captions, hints |
+| `text_on_primary` | `#ffffff` | `#ffffff` | Text on filled buttons |
+
+### Sidebar
+
+The rail is dark in both themes: `sidebar_bg` `#0f172a`/`#070c19`,
+`sidebar_active` `#1e293b`/`#1b2540`, `sidebar_hover`, `sidebar_icon`
+`#94a3b8`/`#8fa0ba`.
 
 ---
 
-## Design Tokens
+## 3. Typography
 
-### Color System
+IBM Plex Sans Arabic is registered at startup from
+`data/assets/fonts/`. It covers Latin and Arabic; when it cannot be loaded the
+manager falls back to Segoe UI / Helvetica Neue / Noto Sans.
 
-All colors are defined in `THEMES` dict inside `ui/theme.py`. Each token has a light and dark variant.
+| Name | Size | Weight | Use |
+|---|---|---|---|
+| `mega` | 30 | bold | Not used yet |
+| `display` | 26 | bold | Hero title, percentage |
+| `heading` | 22 | bold | Page title (top bar) |
+| `subhead` | 16 | bold | Dialog title, empty-state title |
+| `card_title` | 14 | bold | Card header |
+| `section` | 12 | bold | Section labels |
+| `body` | 13 | normal | Body copy |
+| `label_bold` | 13 | bold | Buttons, row titles |
+| `small` | 11 | normal | Hints, metadata |
+| `small_bold` | 11 | bold | Captions, badges |
+| `muted` | 12 | normal | Secondary helper copy |
 
-#### Surface Colors (Layering Hierarchy)
-
-| Token | Light | Dark | Usage |
-|-------|-------|------|-------|
-| `bg` | `#f3f5f9` | `#0b1020` | Main window background |
-| `surface` | `#ffffff` | `#141a2e` | Card backgrounds, panels |
-| `surface_hover` | `#eef1f7` | `#1c2540` | Hover states, alternating table rows |
-| `elevated` | `#ffffff` | `#1a2238` | Overlays, dropdowns |
-| `input` | `#f8fafc` | `#0f1528` | Text fields, textboxes |
-
-#### Border Colors
-
-| Token | Light | Dark | Usage |
-|-------|-------|------|-------|
-| `border` | `#e2e6ef` | `#2a3554` | Card borders, input borders |
-| `border_light` | `#eef1f6` | `#222c48` | Subtle dividers, row separators |
-
-#### Primary / Accent
-
-| Token | Light | Dark | Usage |
-|-------|-------|------|-------|
-| `primary` | `#4f46e5` (Indigo 600) | `#6366f1` (Indigo 500) | Primary buttons, progress bars, active states |
-| `primary_hover` | `#4338ca` (Indigo 700) | `#818cf8` (Indigo 400) | Button hover states |
-| `primary_soft` | `#eef2ff` | `#1e1b4b` | Soft highlighted backgrounds |
-
-#### Semantic Colors
-
-| Token | Light | Dark | Usage |
-|-------|-------|------|-------|
-| `success` | `#15803d` (Green 700) | `#4ade80` (Green 400) | Success toasts, confirmation states |
-| `warning` | `#b45309` (Amber 700) | `#fbbf24` (Amber 400) | Warning messages, pending states |
-| `danger` | `#dc2626` (Red 600) | `#f87171` (Red 400) | Error toasts, danger buttons |
-| `danger_hover` | `#b91c1c` (Red 700) | `#fca5a5` (Red 300) | Danger button hover |
-| `danger_soft` | `#fef2f2` | `#3f1d24` | Soft error backgrounds |
-
-#### Text Colors
-
-| Token | Light | Dark | Usage |
-|-------|-------|------|-------|
-| `text` | `#0f172a` (Slate 900) | `#f8fafc` (Slate 50) | Primary text, headings |
-| `text_muted` | `#64748b` (Slate 500) | `#94a3b8` (Slate 400) | Secondary info, hints |
-| `text_secondary` | `#748096` | `#7b88a1` | Placeholder text |
-
-#### Sidebar Colors (Dark in Both Themes — Creates Visual Anchor)
-
-| Token | Light | Dark | Usage |
-|-------|-------|------|-------|
-| `sidebar_bg` | `#10172a` | `#080d1a` | Sidebar background |
-| `sidebar_active` | `#1c2744` | `#1c2744` | Active nav item background |
-| `sidebar_hover` | `#172039` | `#121a30` | Nav item hover state |
-| `sidebar_icon` | `#94a3b8` | `#94a3b8` | Inactive nav icon color |
-| `sidebar_active_icon` | `#ffffff` | `#ffffff` | Active nav icon color |
-
-### Usage Pattern — `token_pair()`
+Font sizes are multiplied by `ThemeManager.scale` (`ui_scale` in config:
+`Compact 0.92`, `Default 1.0`, `Large 1.12`). The scale is applied at launch.
 
 ```python
-from ui.theme import token_pair, ThemeManager
-
-theme = ThemeManager.get_instance()
-
-# For frames (CustomTkinter swaps based on appearance mode)
-frame = ctk.CTkFrame(parent, fg_color=token_pair("surface"))
-
-# For labels (pick one theme explicitly if needed)
-label = ctk.CTkLabel(
-    parent, 
-    text_color=theme.color("text_muted")  # single-theme access
-)
-```
-
-### Input Style Presets
-
-The codebase ships with ready-made style dicts:
-
-```python
-from ui.theme import entry_style, combo_style, radio_style
-
-# Text fields, textboxes
-entry_style() → {fg_color, border_color, text_color, placeholder_text_color}
-
-# Combo boxes / dropdowns (adds button colors)
-combo_style() → entry_style + {button_color, button_hover_color, dropdown_fg_color, ...}
-
-# Radio buttons
-radio_style() → {fg_color, hover_color, border_color, text_color}
+label = ctk.CTkLabel(parent, text="Model", font=theme.ctk_font("small_bold"))
 ```
 
 ---
 
-## Typography System
+## 4. Spacing and radii
 
-### Font Scale
+| Token | Value |
+|---|---|
+| `SPACING` | 4, 8, 12, 16, 20, 24, 32 |
+| `PAD.sm/md/lg/xl` | 10, 16, 22, 30 |
+| `RADIUS.sm/md/lg/xl/pill` | 8, 12, 16, 22, 999 |
 
-All sizes are in pixels. Weights: `"normal"` or `"bold"`.
+Rules of thumb:
 
-| Token | Size (px) | Weight | Usage Example |
-|-------|-----------|--------|---------------|
-| `mega` | 28 | bold | Hero / display text |
-| `heading` | 24 | bold | Page-level titles |
-| `subhead` | 16 | bold | Section headers, top bar title |
-| `label` | 13 | normal | Form labels, field headings |
-| `body` | 13 | normal | Body text, table content |
-| `muted` | 12 | normal | Helper text, hints, placeholders |
-| `small` | 11 | normal | Meta info, counters, breadcrumbs |
-
-### Font Family Strategy
-
-```python
-# Priority order:
-# 1. IBM Plex Sans Arabic (bundled font — works cross-platform)
-# 2. Segoe UI (Windows fallback)
-# 3. Helvetica Neue (macOS fallback)
-# 4. Noto Sans (Linux fallback)
-```
-
-### Usage
-
-```python
-theme.ctk_font("body")                  # Returns CTkFont(body, 13px, normal)
-theme.ctk_font("label", weight="bold")  # Override weight only
-theme.ctk_font("subhead")               # Returns CTkFont(subhead, 16px, bold)
-```
+- Page padding: 28 px on each side, 22 px top, 30 px bottom.
+- Gap between cards: 14 px.
+- Card internal padding: 16 px (`padding="md"`), header divider 1 px.
+- Buttons: 38–40 px tall, radius `sm`; icon buttons 30–32 px.
+- Inputs: 38 px tall, radius `sm`, 1 px border.
+- Sidebar: 248 px wide, nav rows 44 px tall.
 
 ---
 
-## Spacing & Radius Scale
+## 5. Components
 
-### Spacing Tokens (used as `pad`, `pady`, `padding` values)
+All in `ui/components/`.
 
-| Token | Value (px) | Usage |
-|-------|------------|-------|
-| `4` | 4 | Tight gaps between inline elements |
-| `8` | 8 | Standard gap between sibling items |
-| `12` | 12 | Card row padding, section margins |
-| `16` | 16 | Medium spacing — default fallback |
-| `20` | 20 | Between card groups |
-| `24` | 24 | Side padding for content area |
+### `Card`
 
-### Padding Levels (used in Card component)
-
-| Token | Value (px) | Usage |
-|-------|------------|-------|
-| `sm` | 8 | Compact card content |
-| `md` | 14 | Standard card padding |
-| `lg` | 20 | Spacious layouts |
-| `xl` | 28 | Hero sections, full-width areas |
-
-### Corner Radius Scale
-
-| Token | Value (px) | Usage |
-|-------|------------|-------|
-| `sm` | 6 | Input fields, small elements |
-| `md` | 10 | Medium panels, add forms |
-| `lg` | 14 | **Cards — the signature modern radius** |
-| `xl` | 20 | Large overlays, modals |
-
-### Progress Bar Radius
-
-Special case: progress bar uses half of its height for a pill shape:
 ```python
-height=8, corner_radius=4  # Always pill-shaped
+card = Card(parent, "Source document", "TXT or DOCX — up to 20 MB")
+card.grid(row=0, column=0, sticky="ew")
+card.body_frame  # put content here
+card.add_action_button("Reset", self.reset, "refresh")
 ```
+
+- 1 px `border`, radius `lg`, `surface` background.
+- Optional title + subtitle + header action slot.
+- `set_title()` / `set_subtitle()` for live status cards (used by the run card).
+
+### Buttons (`button.py`)
+
+| Class | Variant | Use |
+|---|---|---|
+| `PrimaryButton` | filled `primary` | One main action per view |
+| `SecondaryButton` | outlined surface | Secondary actions |
+| `SubtleButton` | filled `surface_hover` | Dense toolbars |
+| `GhostButton` | transparent | Row actions, tertiary |
+| `DangerButton` | filled `danger` | Destructive confirm |
+| `DangerGhostButton` | transparent red | Delete |
+
+All accept `icon_name` and `set_loading(bool)`. Icons are 17 px, rendered at
+runtime, and follow light/dark mode.
+
+### `StatTile`
+
+Three-up metadata strip on the workspace: caption, value and a soft icon chip.
+
+### `StatusBadge` / `Pill`
+
+- `StatusBadge(state, text)` states: `idle`, `running`, `done`, `error`,
+  `cancelled`, `pending`.
+- `Pill` is an icon + label chip for metadata.
+
+### `Toast`
+
+In-window, stacked, top-right notifications. Never a separate OS window.
+
+```python
+Toast(self).show("Saved", "Settings saved.", "success")
+```
+
+Kinds: `success`, `error`, `warning`, `info`.
+
+### `ConfirmDialog` / `FormDialog`
+
+Modal, centred, focus-trapped, `Esc` cancels and `Enter` confirms.
+`ConfirmDialog.ask(parent, title, message, confirm_text="Delete", danger=True)`
+returns `bool`. `FormDialog.ask(...)` returns a dict or `None`.
+
+### `NavItem`
+
+Sidebar row with accent bar, drawn icon, hover and active states. The sidebar
+is dark in both modes, so icon colours are fixed rather than token pairs.
+
+### Icons
+
+`ui/icon_factory.py` draws everything with Pillow at 8× and downsamples. Add a
+new icon by writing a `_name(draw, size, color)` function and registering it in
+`_DRAWERS`; then use `icon_image("name", "text_muted", 18)`. No PNG assets are
+required, and icons stay crisp on HiDPI screens.
 
 ---
 
-## Layout Patterns
+## 6. Theming rules
 
-### Window Shell (MainWindow)
+- Use `token_pair("surface")`, never `"#ffffff"`.
+- Use `theme.ctk_font("body")`, never `ctk.CTkFont(size=13)`.
+- Use `theme.radius("md")`, never a literal `12`.
+- Rebuild only what cannot follow a token pair: programmatically drawn images
+  and whole-window layouts. `ctk.set_appearance_mode()` handles the rest.
+- Strings go through `t("key")` in `ui/strings.py`. Format with
+  `t("key", count=3)`.
 
-```
-┌─────────────────────────────────────────────────────┐
-│ Sidebar (240px fixed) │ Top Bar (title + version)  │
-│                       ├────────────────────────────┤
-│  📖 Translation       │                            │
-│  📚 Glossary          │    Scrollable Body         │
-│  ⚙️ Settings          │                            │
-│                       │    ┌─ Card (Source File) ─┐│
-│  🌗 Theme Toggle      │    ├─ Card (Persona)     ─┤│
-│  v2.0                 │    ├─ Card (Progress)    ─┤│
-│                       │    └──────────────────────┘│
-└─────────────────────────────────────────────────────┘
+### Theme switching
 
-Min size: 1000×650 | Default: 1280×780
-```
-
-### Key Layout Rules
-
-1. **Sidebar**: Fixed width of `240px`, always dark, spans full height. Uses `grid(row=0, column=0, sticky="nsew")`.
-
-2. **Content Area**: Fills remaining space. Contains 3 rows: top bar (60px fixed), divider (1px), body (weight=1).
-
-3. **Top Bar**: Always white surface with title left-aligned and version/app meta right-aligned.
-
-4. **Body Tabs**: Each tab fills the entire body area (`sticky="nsew"`). Only one visible at a time via `grid()`/`grid_remove()`.
-
-5. **Card Content**: Centered within body with max-width constraint (`860px` for settings). Side padding auto-adjusts:
-   ```python
-   side = max(24, (event.width - 860) // 2)
-   ```
-
-### Scroll Pattern
-
-Every tab uses a `CTkScrollableFrame` that fills the body. Content is wrapped in a centered container:
-```python
-scroll_frame = ctk.CTkScrollableFrame(self, fg_color=token_pair("bg"))
-scroll_frame.pack(fill="both", expand=True)
-
-content = ctk.CTkFrame(scroll_frame, fg_color="transparent")
-content.pack(fill="x", padx=24, pady=(20, 32))
-```
-
-### Form Row Pattern (Settings Tab)
-
-Consistent label-control row layout:
-```python
-# Frame for the row (fg_color="transparent" to blend)
-row = ctk.CTkFrame(card.body_frame, fg_color="transparent")
-row.pack(fill="x", pady=(0, 12))  # 12px gap between rows
-
-# Fixed-width label on left (160px)
-ctk.CTkLabel(row, text=..., width=160).pack(side="left", padx=(0, 8), pady=4)
-
-# Control fills remaining space
-control.pack(side="left", fill="x", expand=True, pady=4)
-```
+`Sidebar.toggle_theme()` → `ThemeManager.set_mode()` +
+`sync_appearance()` → `MainWindow.on_theme_change()` persists `theme_mode`.
+Settings' appearance card calls the same path, so the sidebar and settings
+never disagree.
 
 ---
 
-## Component Library
+## 7. Layout shell
 
-### Card Component
-
-**File**: `ui/components/card.py`
-
-The foundational container. Every piece of content lives inside a card.
-
-```python
-from ui.components.card import Card
-
-card = Card(
-    parent,          # Master widget
-    title="Section",  # Optional header text
-    padding="md",     # Internal padding: "sm"|"md"|"lg"|"xl"
-)
-card.grid(row=0, column=0, sticky="ew", pady=(0, 12))
-
-# Use body_frame for child widgets — never pack directly on card
-card.body_frame.grid(...)
+```
+┌──────────────┬─────────────────────────────────────────────┐
+│ Sidebar 248  │ Top bar 72: page title + subtitle, F1, ver.  │
+│              ├─────────────────────────────────────────────┤
+│ Workspace    │ Active tab (scrollable page)                 │
+│  Translation │  28 px side padding, cards 14 px apart      │
+│  Glossary    │                                             │
+│ System       │                                             │
+│  Settings    │                                             │
+│  About       │                                             │
+│ Theme switch │                                             │
+└──────────────┴─────────────────────────────────────────────┘
 ```
 
-**Visual Design**:
-- `corner_radius: 14px` (`theme.radius("lg")`)
-- Border width: `1px`, color from `token_pair("border")`
-- Background: `token_pair("surface")` (auto-swaps with theme)
-- Internal padding via `theme.spacing(padding)`
-
-### Button Variants
-
-**File**: `ui/components/button.py`
-
-```python
-from ui.components.button import PrimaryButton, SecondaryButton, DangerButton, GhostButton, DangerGhostButton
-
-# Filled primary button (white text on indigo)
-btn = PrimaryButton(parent, text="Start", command=on_start)
-
-# Outlined secondary button (indigo border, white fill)
-btn = SecondaryButton(parent, text="Browse", command=browse)
-
-# Filled danger button (red background)
-btn = DangerButton(parent, text="Delete", command=delete)
-
-# Ghost button (transparent bg, colored text — hover fills)
-btn = GhostButton(parent, text="Reset")
-
-# Danger ghost button (red text/border — hover fills red)
-btn = DangerGhostButton(parent, text="Remove")
-```
-
-**Design Specs**:
-- Height: `36px` standard, `38px` for action buttons in progress cards
-- Font: Bold, 13px (`theme.ctk_font("label", weight="bold")`)
-- Corner radius: matches theme `sm` (6px) via CTkButton default
-- Hover states: defined per variant
-
-### NavItem
-
-**File**: `ui/components/nav_item.py`
-
-Sidebar navigation items with icon + label, hover and active states.
-
-```python
-from ui.components.nav_item import NavItem
-
-nav = NavItem(
-    sidebar_frame,   # Parent (must be the Sidebar widget)
-    icon_name="book",  # Registered icon name
-    label="Translation",
-    command=callback,
-)
-nav.pack(fill="x", padx=12, pady=2)
-nav.activate()      # Sets active state
-nav.deactivate()    # Resets to normal + hover
-```
-
-**Design Specs**:
-- Height: `44px` per item
-- Icon rendered at 40×40 (downsampled from supersampled for sharpness)
-- Hover background: `token_pair("sidebar_hover")` — only applies when parent is dark
-- Active state: indigo left border (`#6366f1`) + white icon
-- Normal state: slate icon color (`#94a3b8`)
-
-### Toast Notifications
-
-**File**: `ui/components/toast.py`
-
-Non-blocking, auto-dismissing notifications. Appears in top-right corner.
-
-```python
-from ui.components.toast import Toast
-
-toast = Toast(parent)  # Create once per tab/container
-
-toast.show("Title", "Message body", "success")    # Green
-toast.show("Warning", "Something unusual...", "warning")   # Amber
-toast.show("Error", "Failed to connect.", "error")     # Red
-toast.show("Info", "Processing...", "info")           # Indigo
-
-# Duration: 3 seconds for success/error, 5 seconds for warning/info
-```
-
-**Design Specs**:
-- Overlay window anchored to top-right of master widget
-- Stacks vertically when multiple appear simultaneously
-- Icon prefix (✅ success, ⚠️ warning, ❌ error, ℹ️ info)
-- Auto-dismiss after configured duration
-
-### Badge / Status Indicator
-
-**File**: `ui/components/badge.py`
-
-Small colored label indicating state.
-
-```python
-from ui.components.badge import StatusBadge
-
-badge = StatusBadge(parent, "running")   # or: idle, pending, done, success, error, needs_review
-badge.pack(side="right")
-```
-
-**Color Mapping**:
-| State | Text Color | Background |
-|-------|-----------|------------|
-| `idle` | muted text | surface_hover |
-| `pending` | warning (amber) | surface_hover |
-| `running` | primary (indigo) | surface_hover |
-| `done` / `success` | success (green) | surface_hover |
-| `error` | danger (red) | surface_hover |
-
-### Section Header
-
-**File**: `ui/components/section_header.py`
-
-Decorative divider with title label and subtle bottom line.
-
-```python
-from ui.components.section_header import SectionHeader
-
-header = SectionHeader(frame, "Local Model Settings")
-header.pack(fill="x", pady=(16, 4))
-```
-
-### Icon Factory
-
-**File**: `ui/icon_factory.py`
-
-Programmatic icon generation using Pillow — no PNG assets needed.
-
-- Rendered at 8× supersampling, then downsampled for smooth edges
-- Transparent background (works on any surface color)
-- Icons defined as SVG-like path functions (`_book`, `_glossary`, `_settings`)
-- Output: `CTkImage` objects suitable for CTkLabel
+- Workspace pages use a `CTkScrollableFrame` with a `wrapper` frame packed at
+  28 px, capped to 900 px on Settings and 860 px on About.
+- Translation uses two columns (3:2). Below 980 px it stacks into one column.
+- The top bar shows the page title, a one-line subtitle, an `F1` button and the
+  version pill.
 
 ---
 
-## Tab/Page Patterns
+## 8. Interaction and accessibility
 
-### Translation Tab Pattern
-
-```
-┌─ Card: Source File ─────────────────────────────┐
-│ [No file selected           ] [Browse File]     │
-│ File info: 2.3 KB | document.txt                │
-└─────────────────────────────────────────────────┘
-
-┌─ Card: Translator Persona / Instructions ───────┐
-│ [Reset]                                          │
-│ ┌──────────────────────────────────────────────┐│
-│ │ You are an elite translator...              ││
-│ │ ...                                           ││
-│ │                                              ││
-│ └──────────────────────────────────────────────┘│
-│ Define the translator's role, tone, and rules.  │
-└─────────────────────────────────────────────────┘
-
-┌─ Card: Progress ────────────────────────────────┐
-│ ████████████░░░░░░░░░░░░░░░░░ (8px pill bar)    │
-│ [0 / 12]                        [Cancel] [Start] │
-└─────────────────────────────────────────────────┘
-```
-
-**Key Patterns**:
-- File validation: type check (.txt only), size limit (10MB max)
-- Async execution via `threading.Thread` — UI never blocks
-- Progress updates dispatched to main thread via `self.after(0, callback)`
-- State machine: idle → running → done/error/cancel
-
-### Glossary Tab Pattern
-
-```
-┌─ Toolbar ───────────────────────────────────────┐
-│ [Search terms...            ] [+ Add Term]      │
-└─────────────────────────────────────────────────┘
-
-┌─ Table (scrollable) ────────────────────────────┐
-│ TERM              TRANSLATION          [Delete]  │ ← header
-│ ├─ Source term ──┼─ Target translation ──────── │
-│ │ Source term 2 │ Translation 2           [X]   │ ← alternating bg
-│ └───────────────────────────────────────────────┘
-
-┌─ Add Term Form (toggle visible) ────────────────┐
-│ Term: [___________] | Translation: [_________] │ [Add]
-└─────────────────────────────────────────────────┘
-```
-
-**Key Patterns**:
-- Real-time search via `StringVar.trace_add("write", ...)`
-- Add form toggles visibility (not recreated)
-- Empty state message when no entries match
-- SQLite database (`glossary.db`) for persistence
-
-### Settings Tab Pattern
-
-```
-┌─ Card: Translation ─────────────────────────────┐
-│ Source Language: [English ▼]                     │
-│ Target Language: [Arabic ▼]                      │
-└─────────────────────────────────────────────────┘
-
-┌─ Card: Output & Archive Folders ────────────────┐
-│ Output Directory: /path/to/translated  [Browse]  │
-│ Archive Directory: /path/to/archived   [Browse]  │
-└─────────────────────────────────────────────────┘
-
-┌─ Card: Engine Mode ─────────────────────────────┐
-│ ○ Local    ○ Cloud                               │
-└─────────────────────────────────────────────────┘
-
-┌─ Card: Local Model Settings (shown when "Local") │
-│ Model name: [model-name ▼] [Fetch]              │
-│ Server URL: [http://localhost...]               │
-│ Timeout:     [120]                               │
-│ Max retries: [2]                                 │
-└─────────────────────────────────────────────────┘
-
-┌─ Card: Cloud API Settings (shown when "Cloud")  │
-│ Provider:    [gemini ▼]                          │
-│ API Key:     [••••••••••]         [Show/Hide]   │
-└─────────────────────────────────────────────────┘
-
-                    [💾 Save Settings]              ← Save Bar
-```
-
-**Key Patterns**:
-- Max-width constraint (`860px`) with responsive side padding
-- Contextual visibility (local vs cloud cards swap based on engine mode)
-- Async model fetching via background thread + `after()` polling
-- API key masking with show/hide toggle
-- Save status feedback (4-second auto-dismiss toast)
+- Every action has a hover state; destructive ones are red and confirmed.
+- `Enter` confirms dialogs, `Esc` cancels or stops a translation.
+- Global shortcuts: `Ctrl+1…4`, `Ctrl+O`, `Ctrl+Enter`, `Esc`, `Ctrl+S`,
+  `Ctrl+Shift+L`, `F1`.
+- Text contrast targets WCAG AA: `text` on `surface` and
+  `sidebar_fg` on `sidebar_bg` exceed 7:1; muted text is reserved for
+  secondary information.
+- Do not encode meaning in colour alone: badges and toasts include a label and
+  an icon.
+- Long-running work always shows progress, elapsed time and a cancel path.
 
 ---
 
-## Animation & Interaction
-
-### Button States
-
-Every button variant has 3 states:
-1. **Normal**: Default appearance
-2. **Hover**: Background fill or border color change
-3. **Disabled**: Greyed out, non-interactive (`state="disabled"`)
-
-### Toast Timing
-
-| Type | Auto-dismiss |
-|------|-------------|
-| Success / Error | 3 seconds |
-| Warning / Info | 5 seconds |
-
-### Progress Bar
-
-- Pill-shaped (`height: 8px`, `corner_radius: 4px`)
-- Smooth animation via `set(progress)` calls (0.0 → 1.0)
-- Color: `token_pair("primary")` — indigo in both themes
-
-### Tab Transitions
-
-Instant switch using `grid()` / `grid_remove()`. No fade or slide animation — clean and snappy.
-
----
-
-## File Structure Convention
+## 9. File map
 
 ```
-project-root/
-├── main.py                      # Entry point (thin — sets up paths, loads config)
-├── ui/
-│   ├── __init__.py
-│   ├── theme.py                 # ★ ALL design tokens live here
-│   ├── strings.py               # All visible text catalog
-│   ├── asset_path.py            # Path resolution (dev + frozen)
-│   ├── icon_factory.py          # Programmatic icons
-│   ├── main_window.py           # App shell layout
-│   ├── sidebar.py               # Navigation panel
-│   ├── components/              # Reusable primitives
-│   │   ├── __init__.py
-│   │   ├── card.py
-│   │   ├── button.py
-│   │   ├── badge.py
-│   │   ├── toast.py
-│   │   ├── section_header.py
-│   │   └── nav_item.py
-│   └── tabs/                    # Feature pages (one class each)
-│       ├── __init__.py
-│       ├── translation_tab.py
-│       ├── glossary_tab.py
-│       └── settings_tab.py
-├── core/                        # Business logic (no UI imports)
-│   ├── engine.py                # Translation orchestration
-│   ├── agents.py                # AI agent definitions
-│   └── logging_helper.py        # App logger
-├── data/                        # Data layer
-│   ├── config.py                # JSON config management
-│   └── database.py              # SQLite operations
-└── docs/
-    ├── DESIGN_SYSTEM.md         # ← This file
-    └── README.md                # User-facing documentation
+ui/
+├── theme.py             tokens, fonts, ThemeManager, sync_appearance
+├── strings.py           every visible string + t()
+├── icon_factory.py      vector icon drawing
+├── asset_path.py        compatibility shim over paths.py
+├── main_window.py       shell, top bar, shortcuts, close handling
+├── sidebar.py           brand, grouped nav, theme switch
+├── help_dialog.py       F1 shortcut sheet
+├── components/
+│   ├── button.py  card.py  badge.py  stat.py
+│   ├── dialog.py  toast.py  icon.py   nav_item.py
+│   └── section_header.py
+└── tabs/
+    ├── translation_tab.py
+    ├── glossary_tab.py
+    ├── settings_tab.py
+    └── about_tab.py
 ```
 
-### Naming Conventions
-
-| Pattern | Example | Used For |
-|---------|---------|----------|
-| `snake_case` | `file_path_var`, `progress_bar` | Variables, methods |
-| `PascalCase` | `ThemeManager`, `TranslationTab` | Classes |
-| `_private_method` | `_create_source_card()` | Internal helpers |
-| `token_pair("name")` | `fg_color=token_pair("surface")` | Any color value |
-| `theme.ctk_font("body")` | — | Font reference |
-| `t("key")` | `text=t("trans_start")` | UI strings |
-
----
-
-## How to Reuse This System
-
-When building a new application with the same style:
-
-### Step 1: Copy the Foundation Files
-
-```
-Copy these files verbatim (rename as needed):
-├── ui/theme.py              → Your design system entry point
-├── ui/strings.py            → Your text catalog  
-├── ui/asset_path.py         → Path resolution
-├── ui/icon_factory.py       → Icon generation
-└── ui/components/           → All component classes
-
-Then customize:
-  • THEMES dict in theme.py — change primary color, adjust palette
-  • FONTS dict — adjust sizes for your content hierarchy
-  • STRINGS in strings.py — replace all UI text
-```
-
-### Step 2: Adapt the Layout Shell
-
-```python
-# In main_window.py:
-SIDEBAR_WIDTH = 240          # Keep or change
-TOPBAR_HEIGHT = 60           # Keep or change
-geometry("1280x780")         → Your preferred default size
-minsize(1000, 650)           → Your minimum size
-
-# Change navigation items in sidebar.py NAV_ITEMS list:
-NAV_ITEMS = [
-    ("dashboard", "home", "tab_dashboard"),     # New tab
-    ("analytics", "chart", "tab_analytics"),    
-    ("settings", "settings", "tab_settings"),   
-]
-```
-
-### Step 3: Create Your Tabs
-
-For each new feature page, follow the pattern:
-
-```python
-class MyTab(ctk.CTkFrame):
-    def __init__(self, master):
-        super().__init__(master, fg_color=token_pair("bg"))
-        
-        # 1. Scrollable frame fills area
-        scroll = ctk.CTkScrollableFrame(self, fg_color=token_pair("bg"))
-        scroll.pack(fill="both", expand=True)
-        
-        # 2. Content wrapper (centered with side padding)
-        content = ctk.CTkFrame(scroll, fg_color="transparent")
-        content.pack(fill="x", padx=24, pady=(20, 32))
-        
-        # 3. Cards for grouping
-        card = Card(content, title="Section Title", padding="md")
-        card.grid(row=0, column=0, sticky="ew", pady=(0, 12))
-        
-        # 4. Use token_pair() for ALL colors
-        btn = PrimaryButton(card.body_frame, text="Action", command=self.do)
-
-```
-
-### Step 4: Change the Color Palette (Quick Guide)
-
-To rebrand, only modify `THEMES` in `theme.py`:
-
-```python
-THEMES = {
-    "light": {
-        # Keep surface/border/sidebar structure
-        # Only change these 2 colors to rebrand:
-        "primary":       "#059669",      # Your brand color (green)
-        "primary_hover": "#047857",      # Darker shade
-        
-        # Semantic colors stay the same pattern
-        "success":       "#15803d",      
-        "warning":       "#b45309",      
-        "danger":        "#dc2626",      
-    },
-    "dark": {
-        "primary":       "#34d399",      # Lighter shade for dark mode
-        "primary_hover": "#6ee7b7",      
-    },
-}
-```
-
-### Design System Checklist ✅
-
-When building a new screen, verify:
-
-- [ ] Zero hard-coded hex colors — all via `token_pair()` or `theme.color()`
-- [ ] All content inside `Card` components (or transparent frames)
-- [ ] Buttons use component variants (`PrimaryButton`, etc.)
-- [ ] Fonts come from `theme.ctk_font()` scale
-- [ ] Spacing uses consistent values (`pady=(0, 12)` pattern)
-- [ ] Corner radius follows scale (`sm` for inputs, `lg` for cards)
-- [ ] Toast notifications for all user feedback
-- [ ] Empty states shown when data is absent
-- [ ] Sidebar nav items follow the same hover/active pattern
-
----
-
-## Quick Reference Card
-
-```
-┌─ TOKEN QUICK REFERENCE ─────────────────────────┐
-│                                                │
-│  Colors:    token_pair("primary")              │
-│              theme.color("text_muted")          │
-│                                                │
-│  Fonts:     theme.ctk_font("body")             │
-│              theme.ctk_font("label", bold)      │
-│                                                │
-│  Spacing:   theme.spacing("8")   → 8px         │
-│              theme.pad("md")     → 14px         │
-│              theme.radius("lg")  → 14px         │
-│                                                │
-│  Styles:    entry_style()                      │
-│              combo_style()                     │
-│              radio_style()                     │
-│                                                │
-│  Components:Card(parent, title="...")          │
-│              PrimaryButton(parent, text="...") │
-│              Toast(parent).show(...)           │
-│              StatusBadge(parent, "running")    │
-│                                                │
-└────────────────────────────────────────────────┘
-```
-
----
-
-*This design system was extracted from SecureTranslator Pro (v2.0) and is ready to be reused for any future desktop application that needs a modern, token-based, dual-theme UI.*
+See `docs/ARCHITECTURE.md` for the engine and data layers.

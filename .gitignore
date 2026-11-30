@@ -4,19 +4,27 @@ __pycache__/
 *$py.class
 *.so
 *.egg-info/
+
+# Build artifacts
 dist/
 build/
+output/
+*.spec
 
 # Virtual environments
 .venv/
 venv/
 env/
+**/.venv/
 
-# IDE
+# IDE / tooling
 .idea/
 .vscode/
 *.swp
 *.swo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # OS
 .DS_Store
@@ -24,18 +32,25 @@ Thumbs.db
 
 # Logs
 logs/
+**/logs/
 *.log
 
-# Data files that might be large or user-specific
-**/data/config.json
-**/data/*.db
-**/data/logs/
+# User data (created at runtime)
+data/config.json
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/translated/
+data/archived/
+data/backups/
+data/*.progress.jsonl
+data/*.debug.*
+data/*_PARTIAL.docx
+data/archived/New Text Document.txt
 
-# Generated icons (regenerate if needed)
+# Generated navigation PNGs (icons are drawn at runtime)
 data/assets/icons/*.png
 
-# Build outputs (installer)
-output/
-
-# Legacy duplicate directory (use root project files)
-secure_translator_pro/
+# Release keys / local environment
+.env
+*.pem

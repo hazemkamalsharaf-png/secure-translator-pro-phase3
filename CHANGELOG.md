@@ -11,6 +11,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 No unreleased changes yet.
 
+## [2.1.1] - 2026-12-04
+
+### Fixed
+
+- **Settings connection fields were below the fold.** The engine type, language, folders and
+  appearance cards were stacked in a way that pushed the actual API URL / password / model fields
+  off-screen. The settings page is reordered: engine type first, then the connection panel for the
+  selected type, then advanced options, language, folders and appearance.
+- **Only the selected connection panel is shown.** Choosing *Local* reveals the local panel with
+  **Connection link (API URL)**, **Password / API key** (masked, with Show), **Model** and model
+  detection. Choosing *Cloud* reveals the fixed Gemini **API endpoint**, **Password / API key** and
+  **Model**.
+- Switching the connection type scrolls the settings page back to the connection section, so the
+  link and credentials are always visible without manual scrolling.
+
 ## [2.1.0] - 2026-11-30
 
 A full UI rebuild on a new design system, plus a set of correctness and packaging fixes carried
@@ -175,7 +190,8 @@ over from the 1.0.x line.
 Dates are taken from the repository tags. In this repository the `v1.0.1` and `v1.0.2` tags were
 created before the `v1.0.0` tag.
 
-[Unreleased]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.1
 [2.1.0]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.0
 [1.0.3]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v1.0.3
 [1.0.2]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v1.0.2

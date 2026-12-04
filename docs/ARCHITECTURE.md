@@ -1,4 +1,4 @@
-# Architecture — Secure Translator Pro 2.1.0
+# Architecture — Secure Translator Pro 2.1.1
 
 This document describes how the application is put together today, as implemented in the repository.
 It is meant for contributors who need to change behaviour without breaking the translation pipeline or
@@ -107,10 +107,10 @@ config.json ──load()──► deep merge over DEFAULT_CONFIG ──validate(
 - Tabs read `config_manager.get(...)` / `get_config()` and write by mutating the live dict and
   calling `save(cfg)` — the Settings tab does this in one batch, the Translation tab for individual
   options and the persona.
-- Both engine sections are always present in the form: the Settings tab saves `local_settings` and
-  `cloud_settings` together regardless of `engine_mode`, so an unused engine's URL, key and model
-  stay editable and survive a save. `engine_mode` only selects which settings the orchestrator reads
-  at run time (`_call_llm` dispatches on it per request).
+- Both engine sections exist in the config and are saved together: the Settings tab saves
+  `local_settings` and `cloud_settings` regardless of `engine_mode`, so switching the selected type
+  does not discard the other engine's URL, key or model. `engine_mode` only selects which settings
+  the orchestrator reads at run time (`_call_llm` dispatches on it per request).
 
 ## 4. Translation pipeline
 
@@ -267,13 +267,15 @@ a 1 px divider, and the body where every tab is gridded and shown/hidden with `g
 - **Glossary tab** — toolbar (search, import, export, add) and a card containing a header row, a
   scrollable row list and a footer count. Rows are rebuilt on every refresh; search is debounced by
   160 ms.
-- **Settings tab** — stacked cards inside a scroll frame, plus a fixed save bar. The two engine
-  panels ("Local server & model", "Cloud API & model") are always gridded. `_update_engine_state()`
-  re-grids both, then only swaps each card's border colour (`primary` for the active engine) and its
-  badge text ("● Active engine" / "○ Available — not selected"); the radio changes `engine_mode`, not
-  visibility. The local panel includes the optional bearer key, and both the local header helper
-  (`_local_headers()`) and the save routine read it, so "Detect models", "Test connection" and the
-  engine itself use the same token.
+- **Settings tab** — stacked cards inside a scroll frame, plus a fixed save bar. The engine card is
+  first, followed immediately by the connection panel for the selected type: **Local server
+  connection** (`Connection link (API URL)`, `Password / API key`, `Model`, Detect models) or
+  **Cloud API connection** (fixed Gemini endpoint, `Password / API key`, `Model`). Language, folders
+  and appearance come after. `_update_engine_state()` grids the active card, removes the other, sets
+  the **● Active connection** badge/border and scrolls the page back to the connection section.
+  The local panel includes the bearer key, and both the local header helper (`_local_headers()`) and
+  the save routine read it, so "Detect models", "Test connection" and the engine itself use the same
+  token. The inactive engine's values remain in memory and are saved with the active one.
 - **About tab** — a scroll frame whose content is centred and capped at 860 px: hero, features,
   environment, updates, footer.
 - **Dialogs** — `BaseDialog` is a transient `CTkToplevel` that withdraws, sizes itself over the parent,
@@ -364,12 +366,12 @@ case-insensitive equality match. `backup()` copies the database with SQLite's on
 build_app.py ──► PyInstaller (--onedir --windowed, excludes torch & co.) ──► dist/SecureTranslatorPro/
       │                                                                             │
       └─ cleans build/, dist/ and the generated .spec                                ▼
-build_release.py ──► build_app.py ──► ISCC installer.iss ──► output/SecureTranslatorPro_2.1.0_Setup.exe
+build_release.py ──► build_app.py ──► ISCC installer.iss ──► output/SecureTranslatorPro_2.1.1_Setup.exe
                           │                    │
                           └─ verifies the exe   └─ Inno Setup: {autopf}\SecureTranslatorPro,
                                                   admin, x64, lzma2, English + Arabic
-                          └─ portable ZIP ──► output/SecureTranslatorPro_2.1.0_portable.zip
-                          └─ --github ──► gh release create/upload (tag v2.1.0)
+                          └─ portable ZIP ──► output/SecureTranslatorPro_2.1.1_portable.zip
+                          └─ --github ──► gh release create/upload (tag v2.1.1)
 ```
 
 - `build_app.py` builds the PyInstaller command line instead of shipping a spec: `--onedir`,
@@ -399,5 +401,5 @@ These are known, and worth knowing before changing related code:
   does not repeat the check.
 - **Cloud mode needs the optional Gemini SDK.** It is imported lazily, so a local-only installation
   runs without it.
-- **Version strings** are centralised in `version.py`; `installer.iss` keeps a `2.1.0` fallback for
+- **Version strings** are centralised in `version.py`; `installer.iss` keeps a `2.1.1` fallback for
   manual `ISCC` runs and `build_release.py` passes `/DMyAppVersion=…`.

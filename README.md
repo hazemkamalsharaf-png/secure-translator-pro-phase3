@@ -1,6 +1,6 @@
 # Secure Translator Pro
 
-[![Version](https://img.shields.io/badge/version-2.1.0-4f46e5.svg)](https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases)
+[![Version](https://img.shields.io/badge/version-2.1.1-4f46e5.svg)](https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(64--bit)-lightgrey.svg)]()
@@ -9,7 +9,7 @@
 > A private desktop studio for long-form literary translation, powered by a four-agent pipeline over a local or cloud model.
 
 - **المستودع / Repository:** <https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3>
-- **الإصدار / Version:** `v2.1.0`
+- **الإصدار / Version:** `v2.1.1`
 - **الترخيص / License:** MIT (© 2026 Hazem Kamal Sharaf)
 - **التوثيق / Docs:** [دليل المستخدم](docs/USER_GUIDE.md) · [User guide](docs/USER_GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md)
 
@@ -29,6 +29,15 @@
 | 1 | وكيل المسودة | ينتج ترجمة أولية للقطعة ملتزمًّٰا بالقواميس والسياق وبأسلوب المستند |
 | 2 | وكيل المراجعة | يقارن المسودة بالنص الأصلي جملةً بجملة ويصحّح الأخطاء والحذف والإضافة واتساق المصطلحات |
 | 3 | وكيل الصياغة الصوتية (الخبير الثقافي) | يضبط التعابير الاصطلاحية والفكاهة وأصوات الشخصيات دون تغيير المعنى |
+
+### ما الجديد في 2.1.1
+
+- **إصلاح تبويب الإعدادات:** لما تختار نوع الاتصال (محلي أو سحابي) بتظهر فورًا لوحة الاتصال الخاصة بيه تحت الاختيار مباشرة، وفيها:
+  - **Connection link (API URL)** — لينك السيرفر المحلي.
+  - **Password / API key** — الباسورد أو مفتاح الـ API (مع زر إظهار/إخفاء).
+  - **Model** — اسم الموديل، مع زر اكتشاف الموديلات للسيرفر المحلي.
+  - السحابي بيعرض **API endpoint** الثابت الخاص بـ Gemini + المفتاح + الموديل.
+- نقلنا اللغة والمجلدات والمظهر لأسفل الإعدادات، فمش محتاج تعمل Scroll عشان توصل لبيانات الاتصال.
 
 ### ما الجديد في 2.1.0
 
@@ -134,7 +143,7 @@ python main.py
 |---|---|---|
 | `Cannot connect to LLM server` | LM Studio غير مشغّل أو العنوان خاطئ | شغّل الخادم المحلي، ثم "Test connection" |
 | `LLM request timed out` | النموذج أبطأ من المهلة | ارفع مهلة الطلب أو استخدم نموذجًا أصغر |
-| `Local LLM Error (401)` | الخادم يتطلب مصادقة | املأ مفتاح API في لوحة «Local server & model» |
+| `Local LLM Error (401)` | الخادم يتطلب مصادقة | املأ **Password / API key** في لوحة «Local server connection» |
 | `Cloud API key is missing` | لا يوجد مفتاح سحابي | أضف المفتاح أو بدّل إلى المحلي |
 | `Model output was cut off` | تجاوز حدّ الرموز | ارفع `max_tokens` أو سياق النموذج |
 | `Chunk N failed after 3 attempts` | رفض متكرر أو تحقّق فاشل | راجع سجل النشاط وملفات `*.debug.chunk*`، ثم أعد التشغيل للاستئناف |
@@ -163,6 +172,15 @@ Translation runs through **four agents**: a single document-level style analysis
 | 1 | Drafting | Produces the first translation, constrained by the glossary, context and the blueprint |
 | 2 | Critic | Compares the draft with the source sentence by sentence and fixes mistranslations, omissions, additions and term drift |
 | 3 | Voice & Idiom Polish | Repairs literal idioms, humour and flat character voices without changing meaning |
+
+### What's new in 2.1.1
+
+- **Settings connection fix:** choosing the connection type (local or cloud) now shows that type's connection panel immediately underneath:
+  - **Connection link (API URL)** for the local server.
+  - **Password / API key** with a show/hide toggle.
+  - **Model** (with model detection for local servers).
+  - Cloud shows the fixed **Gemini API endpoint**, key and model.
+- Language, folders and appearance moved below the connection section, so the connection fields no longer require scrolling.
 
 ### What's new in 2.1.0
 
@@ -238,13 +256,13 @@ All settings live in the **Settings** tab:
 
 | Setting | Default | Notes |
 |---|---|---|
-| Engine mode | `local` | `local` or `cloud`; selects which engine a run uses |
-| Local API URL | `http://localhost:1234/v1/chat/completions` | Any OpenAI-compatible server |
-| Local API key (optional) | empty | For authenticated servers; LM Studio does not need it |
+| Engine mode | `local` | `local` or `cloud`; selecting a type shows its connection panel |
+| Connection link (API URL) | `http://localhost:1234/v1/chat/completions` | Any OpenAI-compatible server |
+| Password / API key (local) | empty | For authenticated servers; LM Studio does not need it |
 | Timeout / Retries | 300 s / 2 | 5–3600 seconds, 0–10 retries |
 | Max output tokens | 12000 | `0` disables the cap |
 | Cloud provider / model | `gemini` / `gemini-2.5-flash` | or `gemini-2.5-pro`, `gemini-2.0-flash` |
-| Gemini API key | empty | stored locally in `config.json` |
+| Gemini password / API key | empty | stored locally in `config.json` |
 | Source / target language | `en` → `ar` | five languages: `en`, `ar`, `fr`, `de`, `es` |
 
 **LM Studio:** Start the local server ← Settings ← Engine = Local ← "Detect models" ← "Test connection".
@@ -268,7 +286,7 @@ A `<name>.progress.jsonl` checkpoint is written during translation. If you cance
 |---|---|---|
 | `Cannot connect to LLM server` | LM Studio not running or wrong URL | Start the local server, then "Test connection" |
 | `LLM request timed out` | Model slower than timeout | Raise the timeout or use a smaller model |
-| `Local LLM Error (401)` | Server requires authentication | Fill in the API key in the "Local server & model" panel |
+| `Local LLM Error (401)` | Server requires authentication | Fill in **Password / API key** in the "Local server connection" panel |
 | `Cloud API key is missing` | No cloud key configured | Add the key, or switch to local engine |
 | `Model output was cut off` | Token limit reached | Raise `max_tokens` or context length |
 | `Chunk N failed after 3 attempts` | Repeated refusal or validation failure | Check the activity log and `*.debug.chunk*` files, then run again to resume |

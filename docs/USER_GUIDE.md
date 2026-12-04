@@ -1,6 +1,6 @@
-# دليل المستخدم — Secure Translator Pro 2.1.0
+# دليل المستخدم — Secure Translator Pro 2.1.1
 
-# User Guide — Secure Translator Pro 2.1.0
+# User Guide — Secure Translator Pro 2.1.1
 
 هذا الدليل يشرح التطبيق خطوة بخطوة، من أول تشغيل حتى استئناف ترجمة انقطعت.
 This guide walks through the application step by step, from the first launch to resuming an
@@ -26,7 +26,7 @@ interrupted translation.
 3. لا تحتاج إلى أي معالج تهيئة: تُنشأ مجلّدات البيانات والسجلات والمخرجات تلقائياً.
 4. إن كانت هذه أول مرة، اذهب إلى **Settings** وأكمل إعداد المحرّك (القسم 4)، ثم اختر اللغتين (القسم 3).
 
-الإصدار الظاهر في الشريط الجانبي وأعلى النافذة وفي تبويب «حول» هو `2.1.0`.
+الإصدار الظاهر في الشريط الجانبي وأعلى النافذة وفي تبويب «حول» هو `2.1.1`.
 
 ### 3. اختيار المستند واللغتين
 
@@ -52,20 +52,21 @@ interrupted translation.
 
 ### 4. إعداد المحرّك
 
-صفحة الإعدادات تعرض **لوحتين دائماً**: «Local server & model» و«Cloud API & model». زرّ الراديو أعلى الصفحة (**Engine**) يحدّد المحرّك **النشط** فقط، وليس أيّ الحقول تظهر:
+صفحة الإعدادات تبدأ باختيار **نوع الاتصال** (Engine). بمجرد اختيار النوع تظهر تحته لوحة الاتصال الخاصة به فقط، وعليها شارة «● Active connection» وإطار بلون primary:
 
-- اللوحة النشطة تحمل شارة «● Active engine» وإطاراً بلون primary.
-- اللوحة الأخرى تحمل شارة «○ Available — not selected» وإطاراً عادياً.
-- الحقول في اللوحتين قابلة للتعديل دائماً، وتُحفظ قيمها معاً عند **Save settings**؛ فيمكنك تجهيز المحرّين والتبديل بينهما لاحقاً دون إعادة كتابة المفتاح أو العنوان.
+- **Local (LM Studio / Ollama)** → لوحة **Local server connection**: حقل **Connection link (API URL)**، وحقل **Password / API key** (مخفي بنقاط مع زر Show)، وحقل **Model** مع زر **Detect models**.
+- **Cloud (Google Gemini)** → لوحة **Cloud API connection**: **API endpoint** ثابت من Google، وحقل **Password / API key**، وحقل **Model**.
+
+كل نوع بيحتفظ بعنوانه ومفتاحه وموديله عند التبديل بين الأنواع، والاتنين بيتحفظوا مع بعض عند **Save settings**. الصفحة بترجع تلقائياً لأعلى قسم الاتصال عند تغيير النوع، فمش محتاج تعمل Scroll.
 
 #### الخيار أ — LM Studio محلياً
 
 1. افتح LM Studio، وحمّل نموذجاً، ثم شغّل الخادم المحلي (المنفذ الافتراضي 1234).
 2. في التطبيق: **Settings** ← **Engine** ← **Local (LM Studio / Ollama)**.
-3. في لوحة **Local server & model**:
-   - **API URL**: `http://localhost:1234/v1/chat/completions` (وإن كتبت العنوان بدون `/chat/completions` أضافه التطبيق).
-   - **API key (optional)**: اتركه فارغاً مع LM Studio. املأه فقط إن كان خادمك المتوافق مع OpenAI يتطلّب مصادقة؛ ويُرسل عندها كـ `Authorization: Bearer …` في كل طلب. الحقل مخفي بنقاط، وزر **Show** يكشفه.
-   - اضغط **Detect models** لقراءة أسماء النماذج من `<base>/models` واختيار واحد (يرسل المفتاح إن وُجد).
+3. في لوحة **Local server connection**:
+   - **Connection link (API URL)**: `http://localhost:1234/v1/chat/completions` (وإن كتبت العنوان بدون `/chat/completions` أضافه التطبيق).
+   - **Password / API key**: اتركه فارغاً مع LM Studio. املأه فقط إن كان خادمك المتوافق مع OpenAI يتطلّب مصادقة؛ ويُرسل عندها كـ `Authorization: Bearer …` في كل طلب. الحقل مخفي بنقاط، وزر **Show** يكشفه.
+   - **Model**: اضغط **Detect models** لقراءة أسماء النماذج من `<base>/models` واختيار واحد (يرسل المفتاح إن وُجد).
    - **Timeout (s)**: ارفعه إن كان النموذج بطيئاً (الافتراضي 300).
    - **Retries**: عدد المحاولات عند انقطاع الاتصال أو انتهاء المهلة (الافتراضي 2).
    - **Max output tokens**: سقف يمنع الانفلات (الافتراضي 12000، و`0` يلغي السقف).
@@ -76,7 +77,7 @@ interrupted translation.
 
 1. احصل على مفتاح API من Google AI Studio.
 2. **Settings** ← **Engine** ← **Cloud (Google Gemini)**.
-3. في لوحة **Cloud API & model**: اختر المزوّد (gemini)، والنموذج (`gemini-2.5-flash` أو `gemini-2.5-pro` أو `gemini-2.0-flash`)، والصق المفتاح في **Cloud API key** (يمكن إظهاره بزر **Show**).
+3. في لوحة **Cloud API connection**: يعرض **API endpoint** الثابت (`https://generativelanguage.googleapis.com`)، ثم اختر المزوّد (gemini)، والنموذج (`gemini-2.5-flash` أو `gemini-2.5-pro` أو `gemini-2.0-flash`)، والصق المفتاح في **Password / API key** (يمكن إظهاره بزر **Show**).
 4. اضغط **Test API key**؛ تظهر «API key accepted. Model is reachable.»
 5. اضغط **Save settings**.
 
@@ -177,7 +178,7 @@ interrupted translation.
 | ما تراه | المعنى | ما تفعله |
 |---|---|---|
 | `Cannot connect to LLM server` | LM Studio غير مشغّل أو العنوان خاطئ | شغّل الخادم، تأكّد من المنفذ 1234، ثم **Test connection** |
-| `Local LLM Error (401)` | الخادم المحلي يتطلّب مصادقة | املأ **API key (optional)** في لوحة **Local server & model** |
+| `Local LLM Error (401)` | الخادم المحلي يتطلّب مصادقة | املأ **Password / API key** في لوحة **Local server connection** |
 | `LLM request timed out` | النموذج أبطأ من المهلة | ارفع **Timeout** أو استخدم نموذجاً أصغر |
 | `Cloud API key is missing` | لا مفتاح في إعدادات السحابة | أضف المفتاح أو بدّل إلى المحلي |
 | `Cloud translation needs the Gemini SDK` | حزمة Gemini غير مثبَّتة | `pip install google-generativeai` ثم أعد التشغيل |
@@ -229,7 +230,7 @@ the automatic validation will reject.
 4. On a fresh install, open **Settings**, configure the engine (section 4), pick the languages
    (section 3), then save.
 
-The version shown in the sidebar, the top bar and the About tab is `2.1.0`.
+The version shown in the sidebar, the top bar and the About tab is `2.1.1`.
 
 ### 3. Choosing a document and the languages
 
@@ -258,26 +259,25 @@ guidance are tuned for Arabic↔English; other pairs use the generic ratios and 
 
 ### 4. Setting up the engine
 
-Settings always shows **two panels**: "Local server & model" and "Cloud API & model". The **Engine**
-radio at the top only selects the **active** one — it does not decide which fields are visible:
+Settings starts with the **connection type** (Engine). Choosing a type immediately reveals that type's connection panel underneath, marked **● Active connection** with a primary-coloured border:
 
-- The active panel carries a "● Active engine" badge and a primary-coloured border.
-- The other carries "○ Available — not selected" and a normal border.
-- Both panels stay editable, and both are saved by **Save settings**, so you can prepare both engines
-  and switch later without retyping a key or a URL.
+- **Local (LM Studio / Ollama)** → **Local server connection** panel with **Connection link (API URL)**, **Password / API key** (masked, with Show) and **Model** plus **Detect models**.
+- **Cloud (Google Gemini)** → **Cloud API connection** panel with the fixed Google **API endpoint**, **Password / API key** and **Model**.
+
+Each type keeps its own link, key and model when you switch, and both sets are saved by **Save settings**. The page scrolls back to the connection section when the type changes, so no manual scrolling is needed.
 
 #### Option A — LM Studio, locally
 
 1. Open LM Studio, load a model and start the local server (default port 1234).
 2. In the app: **Settings** → **Engine** → **Local (LM Studio / Ollama)**.
-3. In the **Local server & model** panel:
-   - **API URL**: `http://localhost:1234/v1/chat/completions` (a URL without
+3. In the **Local server connection** panel:
+   - **Connection link (API URL)**: `http://localhost:1234/v1/chat/completions` (a URL without
      `/chat/completions` is completed for you).
-   - **API key (optional)**: leave it empty for LM Studio. Fill it only when your
+   - **Password / API key**: leave it empty for LM Studio. Fill it only when your
      OpenAI-compatible server requires authentication; it is then sent as
      `Authorization: Bearer …` on every request. The field is masked, and **Show** reveals it.
-   - Press **Detect models** to read the model list from `<base>/models` and pick one (the key is
-     sent when set).
+   - **Model**: press **Detect models** to read the model list from `<base>/models` and pick one
+     (the key is sent when set).
    - **Timeout (s)**: raise it for slow models (default 300).
    - **Retries**: attempts after a connection error or timeout (default 2).
    - **Max output tokens**: a runaway guard (default 12000; `0` removes the cap).
@@ -288,9 +288,9 @@ radio at the top only selects the **active** one — it does not decide which fi
 
 1. Get an API key from Google AI Studio.
 2. **Settings** → **Engine** → **Cloud (Google Gemini)**.
-3. In the **Cloud API & model** panel, keep the provider (gemini), choose a model
-   (`gemini-2.5-flash`, `gemini-2.5-pro` or `gemini-2.0-flash`) and paste the key into
-   **Cloud API key** (use **Show** to reveal it).
+3. In the **Cloud API connection** panel, the fixed **API endpoint** is shown first; then keep the
+   provider (gemini), choose a model (`gemini-2.5-flash`, `gemini-2.5-pro` or `gemini-2.0-flash`) and
+   paste the key into **Password / API key** (use **Show** to reveal it).
 4. Press **Test API key**; you should see "API key accepted. Model is reachable."
 5. Press **Save settings**.
 
@@ -407,7 +407,7 @@ appear.
 | What you see | Meaning | What to do |
 |---|---|---|
 | `Cannot connect to LLM server` | LM Studio is not running, or the URL is wrong | Start the server, check port 1234, then **Test connection** |
-| `Local LLM Error (401)` | The local server requires authentication | Fill **API key (optional)** in the **Local server & model** panel |
+| `Local LLM Error (401)` | The local server requires authentication | Fill **Password / API key** in the **Local server connection** panel |
 | `LLM request timed out` | The model is slower than the timeout | Raise **Timeout** or use a smaller model |
 | `Cloud API key is missing` | No key in the cloud settings | Add the key, or switch to the local engine |
 | `Cloud translation needs the Gemini SDK` | The Gemini package is not installed | `pip install google-generativeai`, then restart |

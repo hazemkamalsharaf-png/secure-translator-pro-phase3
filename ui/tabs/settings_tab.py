@@ -177,7 +177,7 @@ class SettingsTab(ctk.CTkFrame):
     # ------------------------------------------------------------------
     def _build_appearance_card(self) -> None:
         card = Card(self.wrapper, t("settings_appearance"), t("settings_theme_hint"))
-        card.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        card.grid(row=5, column=0, sticky="ew", pady=(0, 14))
 
         theme_row = ctk.CTkFrame(card.body_frame, fg_color="transparent")
         theme_row.pack(fill="x", pady=(0, 10))
@@ -210,7 +210,7 @@ class SettingsTab(ctk.CTkFrame):
 
     def _build_language_card(self) -> None:
         card = Card(self.wrapper, t("settings_translation"), "Choose the direction of the pipeline.")
-        card.grid(row=1, column=0, sticky="ew", pady=(0, 14))
+        card.grid(row=3, column=0, sticky="ew", pady=(0, 14))
 
         row = ctk.CTkFrame(card.body_frame, fg_color="transparent")
         row.pack(fill="x")
@@ -237,7 +237,7 @@ class SettingsTab(ctk.CTkFrame):
 
     def _build_folders_card(self) -> None:
         card = Card(self.wrapper, t("settings_output_and_archive"))
-        card.grid(row=2, column=0, sticky="ew", pady=(0, 14))
+        card.grid(row=4, column=0, sticky="ew", pady=(0, 14))
 
         self.out_dir_var = ctk.StringVar(
             value=self.config_manager.get("output_dir") or output_dir()
@@ -269,7 +269,7 @@ class SettingsTab(ctk.CTkFrame):
 
     def _build_engine_card(self) -> None:
         card = Card(self.wrapper, t("settings_engine"))
-        card.grid(row=3, column=0, sticky="ew", pady=(0, 14))
+        card.grid(row=0, column=0, sticky="ew", pady=(0, 14))
 
         self.engine_mode_var = ctk.StringVar(value=self.config_manager.get("engine_mode") or "local")
         row = ctk.CTkFrame(card.body_frame, fg_color="transparent")
@@ -279,11 +279,11 @@ class SettingsTab(ctk.CTkFrame):
                 row, text=t(key), variable=self.engine_mode_var, value=value,
                 command=self._update_engine_state, font=theme.ctk_font("body"), **radio_style(),
             ).pack(side="left", padx=(0, 22), pady=2)
-        self._hint(card.body_frame, "Local keeps every word on this machine. Cloud sends text to Google Gemini.")
+        self._hint(card.body_frame, t("settings_connection_hint"))
 
     def _build_local_card(self) -> None:
         self.local_card = Card(self.wrapper, t("settings_local_model"), t("settings_local_help"))
-        self.local_card.grid(row=4, column=0, sticky="ew", pady=(0, 14))
+        self.local_card.grid(row=1, column=0, sticky="ew", pady=(0, 14))
         card = self.local_card
         local = self.config_manager.get("local_settings") or {}
 
@@ -358,7 +358,7 @@ class SettingsTab(ctk.CTkFrame):
 
     def _build_cloud_card(self) -> None:
         self.cloud_card = Card(self.wrapper, t("settings_cloud_api"), t("settings_cloud_help"))
-        self.cloud_card.grid(row=5, column=0, sticky="ew", pady=(0, 14))
+        self.cloud_card.grid(row=2, column=0, sticky="ew", pady=(0, 14))
         card = self.cloud_card
         cloud = self.config_manager.get("cloud_settings") or {}
 
@@ -367,6 +367,12 @@ class SettingsTab(ctk.CTkFrame):
             corner_radius=theme.radius("pill"), height=24, width=190,
         )
         self.cloud_badge.pack(anchor="w", pady=(0, 10))
+
+        self.cloud_endpoint_var = ctk.StringVar(value=t("settings_api_endpoint_value"))
+        endpoint_entry = self._entry(card.body_frame, self.cloud_endpoint_var)
+        endpoint_entry.configure(state="disabled", text_color=token_pair("text_muted"))
+        self._row(card, t("settings_api_endpoint"), endpoint_entry)
+        self._hint(card.body_frame, t("settings_api_endpoint_help"))
 
         self.provider_var = ctk.StringVar(value=cloud.get("provider") or CLOUD_PROVIDERS[0])
         providers = list(CLOUD_PROVIDERS)
@@ -462,27 +468,34 @@ class SettingsTab(ctk.CTkFrame):
         self.lang_tgt_var.set(source)
 
     def _update_engine_state(self) -> None:
-        """Keep both API panels visible and highlight the selected engine."""
+        """Show only the connection panel for the selected engine type."""
         if getattr(self, "local_card", None) is None:
             return
 
         local_active = self.engine_mode_var.get() != "cloud"
-        self.local_card.grid()
-        self.cloud_card.grid()
+        if local_active:
+            self.cloud_card.grid_remove()
+            self.local_card.grid()
+        else:
+            self.local_card.grid_remove()
+            self.cloud_card.grid()
 
-        for card, badge, active in (
-            (self.local_card, self.local_badge, local_active),
-            (self.cloud_card, self.cloud_badge, not local_active),
-        ):
-            card.configure(border_color=token_pair("primary") if active else token_pair("border"))
-            badge.configure(
-                text=("●  " if active else "○  ") + t(
-                    "settings_active_engine" if active else "settings_inactive_engine"
-                ),
-                fg_color=token_pair("primary_soft") if active else token_pair("surface_hover"),
-                text_color=token_pair("primary_text") if active else token_pair("text_muted"),
-            )
+        active_card, badge = (
+            (self.local_card, self.local_badge) if local_active
+            else (self.cloud_card, self.cloud_badge)
+        )
+        active_card.configure(border_color=token_pair("primary"))
+        badge.configure(
+            text="●  " + t("settings_active_engine"),
+            fg_color=token_pair("primary_soft"),
+            text_color=token_pair("primary_text"),
+        )
         self._mark_dirty()
+        try:
+            # Bring the connection fields into view when the type changes.
+            self.scroll_frame._parent_canvas.yview_moveto(0)
+        except Exception:
+            pass
 
     def _toggle_local_api_visibility(self) -> None:
         self._local_api_visible = not self._local_api_visible

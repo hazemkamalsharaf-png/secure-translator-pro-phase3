@@ -72,13 +72,27 @@ class TestMainWindowSmoke(unittest.TestCase):
         self.app.update()
         self.assertEqual(ThemeManager.get_instance().mode, start)
 
-        # Both engine API panels stay visible regardless of the selected mode.
+        # The connection panel follows the selected engine type.
         self.app.select_tab("settings")
         self.app.update()
         settings_tab = self.app.tabs["settings"]
+
+        settings_tab.engine_mode_var.set("local")
+        settings_tab._update_engine_state()
+        self.app.update()
         self.assertTrue(settings_tab.local_card.winfo_ismapped())
-        self.assertTrue(settings_tab.cloud_card.winfo_ismapped())
+        self.assertFalse(settings_tab.cloud_card.winfo_ismapped())
+        self.assertTrue(hasattr(settings_tab, "base_url_var"))
         self.assertTrue(hasattr(settings_tab, "local_api_key_var"))
+        self.assertTrue(hasattr(settings_tab, "model_name_var"))
+
+        settings_tab.engine_mode_var.set("cloud")
+        settings_tab._update_engine_state()
+        self.app.update()
+        self.assertTrue(settings_tab.cloud_card.winfo_ismapped())
+        self.assertFalse(settings_tab.local_card.winfo_ismapped())
+        self.assertTrue(hasattr(settings_tab, "cloud_endpoint_var"))
+        self.assertTrue(hasattr(settings_tab, "api_key_var"))
         self.assertTrue(hasattr(settings_tab, "cloud_model_var"))
 
         # Toast overlay shows and clears without leaking windows.

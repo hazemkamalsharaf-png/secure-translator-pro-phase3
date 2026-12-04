@@ -159,7 +159,11 @@ class AgentOrchestrator:
             self.config = self.config_manager.get_config()
         self.engine_mode = self.config.get("engine_mode", "local")
         if self.engine_mode == "cloud":
-            return self._call_cloud_gemini(system_prompt, user_prompt, temperature=temperature)
+            provider = (self.config.get("cloud_settings", {}).get("provider") or "gemini").lower()
+            if provider in ("gemini", "google"):
+                return self._call_cloud_gemini(system_prompt, user_prompt, temperature=temperature)
+            # Any other provider is treated as an OpenAI-compatible chat API.
+            return self._call_cloud_openai(system_prompt, user_prompt, temperature=temperature)
         return self._call_local(system_prompt, user_prompt, temperature=temperature)
 
     def _call_local(self, system_prompt, user_prompt, temperature=0.3):
@@ -264,6 +268,110 @@ class AgentOrchestrator:
                 raise
 
         raise RuntimeError(f"LLM request failed after {max_retries + 1} attempts: {last_error}")
+
+    def _call_cloud_openai(self, system_prompt, user_prompt, temperature=0.3):
+        """Call any OpenAI-compatible cloud endpoint (OpenAI, OpenRouter, Groq…)."""
+        settings = self.config.get("cloud_settings", {})
+        api_key = (settings.get("api_key") or "").strip()
+        base_url = (settings.get("base_url") or "").strip().rstrip("/")
+        if not base_url:
+            raise RuntimeError(
+                "Cloud API URL is missing. Add the provider's chat-completions URL in "
+                "Settings → Cloud API connection."
+            )
+        url = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
+        model_name = (settings.get("model_name") or "").strip()
+        if not model_name:
+            raise RuntimeError("Cloud model name is missing. Add it in Settings → Cloud API connection.")
+
+        max_retries = int(settings.get("max_retries", 2))
+        max_tokens = int(settings.get("max_output_tokens", 0) or 0)
+        timeout = int(settings.get("timeout", 600) or 600)
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        logger.debug(f"Cloud OpenAI-compatible request → {url} (model={model_name})")
+
+        payload = {
+            "model": model_name,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": temperature,
+            "top_p": 0.9,
+            "stream": False,
+        }
+        if max_tokens:
+            payload["max_tokens"] = max_tokens
+
+        last_error = None
+        for attempt in range(max_retries + 1):
+            if self.stop_event.is_set():
+                raise RuntimeError("Translation stopped by the user.")
+            try:
+                response = self.session.post(url, json=payload, timeout=timeout,
+                                             headers=headers or None)
+                try:
+                    data = response.json()
+                except ValueError:
+                    if response.status_code >= 500 and attempt < max_retries:
+                        last_error = f"Non-JSON server response ({response.status_code})"
+                        time.sleep(2 * (attempt + 1))
+                        continue
+                    raise RuntimeError(
+                        f"Cloud API returned a non-JSON response (HTTP {response.status_code})."
+                    )
+
+                if response.status_code == 200:
+                    choices = data.get("choices") or []
+                    if not choices:
+                        error = data.get("error") or "no choices in the response"
+                        raise RuntimeError(f"Cloud API returned no translation: {error}")
+                    choice = choices[0]
+                    message = choice.get("message", {})
+                    if choice.get("finish_reason") == "length":
+                        reasoning = message.get("reasoning_content") or ""
+                        partial = (f"[REASONING]\n{reasoning}\n\n" if reasoning else "") + \
+                                  f"[CONTENT]\n{message.get('content') or ''}"
+                        raise OutputTruncatedError(
+                            "Cloud model output was cut off (token limit reached). "
+                            "Increase max output tokens or reduce the chunk size.",
+                            partial=partial,
+                        )
+                    return (message.get("content") or "").strip()
+
+                error_detail = data.get("error", response.text)
+                if response.status_code >= 500 and attempt < max_retries:
+                    last_error = f"Server error ({response.status_code}): {error_detail}"
+                    time.sleep(2 * (attempt + 1))
+                    continue
+                if response.status_code in (401, 403):
+                    raise RuntimeError(
+                        f"Cloud API rejected the key (HTTP {response.status_code}). "
+                        "Check the Password / API key in Settings."
+                    )
+                raise RuntimeError(f"Cloud API error ({response.status_code}): {error_detail}")
+
+            except OutputTruncatedError:
+                raise
+            except requests.exceptions.Timeout:
+                last_error = f"Request timed out after {timeout}s"
+                if attempt < max_retries:
+                    continue
+                raise RuntimeError(f"Cloud API request timed out: {last_error}")
+            except requests.exceptions.ConnectionError:
+                last_error = f"Could not connect to {url}"
+                if attempt < max_retries:
+                    continue
+                raise RuntimeError(f"Cloud API connection failed: {last_error}")
+            except requests.exceptions.RequestException as exc:
+                last_error = str(exc)
+                if attempt < max_retries:
+                    continue
+                raise RuntimeError(f"Cloud API request failed: {last_error}")
+            except RuntimeError:
+                raise
+
+        raise RuntimeError(f"Cloud API request failed after {max_retries + 1} attempts: {last_error}")
 
     def _call_cloud_gemini(self, system_prompt, user_prompt, temperature=0.3):
         settings = self.config.get("cloud_settings", {})

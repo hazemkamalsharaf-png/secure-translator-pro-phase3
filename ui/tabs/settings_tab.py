@@ -30,10 +30,37 @@ from version import APP_VERSION
 theme = ThemeManager.get_instance()
 
 LANGUAGES = {"en": "English", "ar": "Arabic", "fr": "French", "de": "German", "es": "Spanish"}
-CLOUD_PROVIDERS = ["gemini"]
+GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com"
 CLOUD_MODELS = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+OPENAI_MODELS = ["gpt-4o-mini", "gpt-4o", "o3-mini", "deepseek-chat", "openrouter/auto"]
 FONT_SCALES = {"Compact": 0.92, "Default": 1.0, "Large": 1.12}
 SCALE_LABELS = {value: label for label, value in FONT_SCALES.items()}
+
+
+def _provider_choices():
+    return [
+        (t("settings_provider_gemini"), "gemini"),
+        (t("settings_provider_openai"), "openai"),
+    ]
+
+
+def _provider_display(code: str) -> str:
+    code = (code or "gemini").strip().lower()
+    for label, value in _provider_choices():
+        if value == code:
+            return label
+    # Any other OpenAI-compatible provider name is treated as a custom API.
+    return t("settings_provider_openai")
+
+
+def _provider_code(display: str) -> str:
+    text = (display or "").strip().lower()
+    for label, value in _provider_choices():
+        if text in (label.lower(), value):
+            return value
+    if "gemini" in text or "google" in text:
+        return "gemini"
+    return "openai"
 
 
 def _lang_display(code: str) -> str:
@@ -161,8 +188,8 @@ class SettingsTab(ctk.CTkFrame):
             kwargs["width"] = width
         return ctk.CTkComboBox(parent, **kwargs)
 
-    def _hint(self, parent, text: str) -> None:
-        ctk.CTkLabel(
+    def _hint(self, parent, text: str) -> ctk.CTkLabel:
+        label = ctk.CTkLabel(
             parent,
             text=text,
             font=theme.ctk_font("small"),
@@ -170,7 +197,9 @@ class SettingsTab(ctk.CTkFrame):
             anchor="w",
             justify="left",
             wraplength=self.MAX_CONTENT_WIDTH - 80,
-        ).pack(fill="x", pady=(0, 10))
+        )
+        label.pack(fill="x", pady=(0, 10))
+        return label
 
     # ------------------------------------------------------------------
     # Cards
@@ -368,25 +397,45 @@ class SettingsTab(ctk.CTkFrame):
         )
         self.cloud_badge.pack(anchor="w", pady=(0, 10))
 
-        self.cloud_endpoint_var = ctk.StringVar(value=t("settings_api_endpoint_value"))
-        endpoint_entry = self._entry(card.body_frame, self.cloud_endpoint_var)
-        endpoint_entry.configure(state="disabled", text_color=token_pair("text_muted"))
-        self._row(card, t("settings_api_endpoint"), endpoint_entry)
-        self._hint(card.body_frame, t("settings_api_endpoint_help"))
+        self._current_provider = _provider_code(cloud.get("provider") or "gemini")
+        saved_model = (cloud.get("model_name") or "").strip()
+        self._url_drafts = {
+            "gemini": GEMINI_ENDPOINT,
+            "openai": (cloud.get("base_url") or "").strip(),
+        }
+        self._model_drafts = {
+            "gemini": saved_model if self._current_provider == "gemini" else CLOUD_MODELS[0],
+            "openai": saved_model if self._current_provider == "openai" else OPENAI_MODELS[0],
+        }
 
-        self.provider_var = ctk.StringVar(value=cloud.get("provider") or CLOUD_PROVIDERS[0])
-        providers = list(CLOUD_PROVIDERS)
-        if self.provider_var.get() not in providers:
-            providers.append(self.provider_var.get())
-        self._row(card, t("settings_provider"),
-                  self._combo(card.body_frame, self.provider_var, providers, state="readonly"))
+        self.provider_var = ctk.StringVar(value=_provider_display(self._current_provider))
+        self.provider_combo = self._combo(
+            card.body_frame,
+            self.provider_var,
+            [label for label, _value in _provider_choices()],
+            state="readonly",
+            command=self._on_provider_change,
+        )
+        self._row(card, t("settings_provider"), self.provider_combo)
 
-        self.cloud_model_var = ctk.StringVar(value=cloud.get("model_name") or CLOUD_MODELS[0])
-        models = list(CLOUD_MODELS)
-        if self.cloud_model_var.get() not in models:
-            models.insert(0, self.cloud_model_var.get())
-        self.cloud_model_combo = self._combo(card.body_frame, self.cloud_model_var, models)
+        initial_url = self._url_drafts[self._current_provider]
+        self.cloud_url_var = ctk.StringVar(value=initial_url)
+        self.cloud_url_entry = self._entry(
+            card.body_frame, self.cloud_url_var, GEMINI_ENDPOINT
+        )
+        self._row(card, t("settings_base_url"), self.cloud_url_entry)
+        self.cloud_url_hint = self._hint(card.body_frame, t("settings_cloud_url_help"))
+        # Backwards-compatible name used by older probes.
+        self.cloud_endpoint_var = self.cloud_url_var
+
+        self.cloud_model_var = ctk.StringVar(value=self._model_drafts[self._current_provider])
+        self.cloud_model_combo = self._combo(
+            card.body_frame,
+            self.cloud_model_var,
+            CLOUD_MODELS if self._current_provider == "gemini" else OPENAI_MODELS,
+        )
         self._row(card, t("settings_model_name"), self.cloud_model_combo)
+        self._hint(card.body_frame, t("settings_cloud_model_help"))
 
         api_row = ctk.CTkFrame(card.body_frame, fg_color="transparent")
         self.api_key_var = ctk.StringVar(value=cloud.get("api_key") or "")
@@ -427,6 +476,7 @@ class SettingsTab(ctk.CTkFrame):
             text_color=token_pair("text_muted"), anchor="w",
         )
         self.cloud_status.pack(side="left", fill="x", expand=True, padx=(12, 0))
+        self._apply_provider_ui(self._current_provider)
 
     def _build_save_bar(self) -> None:
         bar = ctk.CTkFrame(self, fg_color=token_pair("bg"))
@@ -496,6 +546,44 @@ class SettingsTab(ctk.CTkFrame):
             self.scroll_frame._parent_canvas.yview_moveto(0)
         except Exception:
             pass
+
+    def _on_provider_change(self, _display=None) -> None:
+        code = _provider_code(self.provider_var.get())
+        if code == self._current_provider:
+            return
+        self._url_drafts[self._current_provider] = self.cloud_url_var.get().strip()
+        self._model_drafts[self._current_provider] = self.cloud_model_var.get().strip()
+        self._current_provider = code
+        self._apply_provider_ui(code)
+        self._mark_dirty()
+
+    def _apply_provider_ui(self, code: str) -> None:
+        """Enable/disable the URL and model suggestions for the provider."""
+        if code == "gemini":
+            self.cloud_url_entry.configure(
+                state="disabled", placeholder_text=GEMINI_ENDPOINT
+            )
+            self.cloud_url_var.set(GEMINI_ENDPOINT)
+            self.cloud_model_combo.configure(values=list(CLOUD_MODELS))
+            current = self.cloud_model_var.get().strip()
+            if not current or current in OPENAI_MODELS:
+                self.cloud_model_var.set(self._model_drafts["gemini"] or CLOUD_MODELS[0])
+            self.cloud_url_hint.configure(text=t("settings_cloud_url_help"))
+        else:
+            self.cloud_url_entry.configure(
+                state="normal", placeholder_text="https://api.openai.com/v1"
+            )
+            self.cloud_url_var.set(self._url_drafts["openai"])
+            current = self.cloud_model_var.get().strip()
+            if current in CLOUD_MODELS:
+                current = ""
+            values = list(OPENAI_MODELS)
+            if current and current not in values:
+                values.insert(0, current)
+            self.cloud_model_combo.configure(values=values)
+            if not current:
+                self.cloud_model_var.set(self._model_drafts["openai"] or OPENAI_MODELS[0])
+            self.cloud_url_hint.configure(text=t("settings_cloud_url_help"))
 
     def _toggle_local_api_visibility(self) -> None:
         self._local_api_visible = not self._local_api_visible
@@ -590,30 +678,49 @@ class SettingsTab(ctk.CTkFrame):
         self.after(150, lambda: self._poll_test(self.local_test_btn, self.local_status, local=True))
 
     def _test_cloud(self) -> None:
+        provider = _provider_code(self.provider_var.get())
         api_key = self.api_key_var.get().strip()
         model = self.cloud_model_var.get().strip()
-        if not api_key:
+        if provider == "gemini" and not api_key:
             self._toast.show(t("toast_warning"), t("trans_missing_api_key"), "warning")
+            return
+        if provider == "openai" and not self.cloud_url_var.get().strip():
+            self._toast.show(t("toast_warning"), "Enter the API URL first.", "warning")
             return
         if not self._begin_test("cloud"):
             return
         self.cloud_test_btn.set_loading(True, t("settings_testing"))
         self.cloud_status.configure(text=t("settings_testing"), text_color=token_pair("text_muted"))
 
-        def worker():
-            try:
-                from core.agents import _load_gemini
+        if provider == "openai":
+            url = _models_url(self.cloud_url_var.get())
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
-                kind, sdk = _load_gemini()
-                if kind == "new":
-                    client = sdk.Client(api_key=api_key)
-                    next(iter(client.models.list()))
-                else:
-                    sdk.configure(api_key=api_key)
-                    next(iter(sdk.list_models()))
-                self._test_result = ("ok", model)
-            except Exception as exc:  # noqa: BLE001
-                self._test_result = ("error", str(exc))
+            def worker():
+                try:
+                    request = urllib.request.Request(url, headers=headers)
+                    with urllib.request.urlopen(request, timeout=8) as response:
+                        data = json.loads(response.read().decode("utf-8"))
+                    models = [m.get("id") for m in data.get("data", []) if m.get("id")]
+                    self._test_result = ("ok_models", models or [model or "api"])
+                except Exception as exc:  # noqa: BLE001
+                    self._test_result = ("error", str(exc))
+
+        else:
+            def worker():
+                try:
+                    from core.agents import _load_gemini
+
+                    kind, sdk = _load_gemini()
+                    if kind == "new":
+                        client = sdk.Client(api_key=api_key)
+                        next(iter(client.models.list()))
+                    else:
+                        sdk.configure(api_key=api_key)
+                        next(iter(sdk.list_models()))
+                    self._test_result = ("ok", model)
+                except Exception as exc:  # noqa: BLE001
+                    self._test_result = ("error", str(exc))
 
         threading.Thread(target=worker, daemon=True).start()
         self.after(150, lambda: self._poll_test(self.cloud_test_btn, self.cloud_status, local=False))
@@ -634,6 +741,10 @@ class SettingsTab(ctk.CTkFrame):
                 text = t("settings_test_ok_cloud")
             status_label.configure(text=text, text_color=token_pair("success"))
             self._toast.show(t("toast_success"), text, "success")
+        elif kind == "ok_models":
+            text = t("settings_test_ok_local", count=len(payload))
+            status_label.configure(text=text, text_color=token_pair("success"))
+            self._toast.show(t("toast_success"), text, "success")
         else:
             text = t("settings_test_fail", error=str(payload)[:160])
             status_label.configure(text=text, text_color=token_pair("danger"))
@@ -647,7 +758,7 @@ class SettingsTab(ctk.CTkFrame):
             self.base_url_var, self.local_api_key_var, self.model_name_var,
             self.timeout_var, self.retries_var,
             self.max_tokens_var, self.provider_var, self.cloud_model_var, self.api_key_var,
-            self.cloud_retries_var, self.cloud_max_tokens_var,
+            self.cloud_url_var, self.cloud_retries_var, self.cloud_max_tokens_var,
         ]
         for variable in variables:
             variable.trace_add("write", lambda *_args: self._mark_dirty())
@@ -719,8 +830,11 @@ class SettingsTab(ctk.CTkFrame):
         config["local_settings"] = local
 
         cloud = config.get("cloud_settings") if isinstance(config.get("cloud_settings"), dict) else {}
-        cloud["provider"] = self.provider_var.get().strip() or "gemini"
-        cloud["model_name"] = self.cloud_model_var.get().strip() or "gemini-2.5-flash"
+        provider = _provider_code(self.provider_var.get())
+        cloud["provider"] = provider
+        cloud["base_url"] = "" if provider == "gemini" else self.cloud_url_var.get().strip()
+        default_model = CLOUD_MODELS[0] if provider == "gemini" else OPENAI_MODELS[0]
+        cloud["model_name"] = self.cloud_model_var.get().strip() or default_model
         cloud["api_key"] = self.api_key_var.get().strip()
         cloud["max_retries"] = self._to_int(self.cloud_retries_var.get(), 2, 0)
         cloud["max_output_tokens"] = self._to_int(self.cloud_max_tokens_var.get(), 0, 0)
@@ -783,11 +897,24 @@ class SettingsTab(ctk.CTkFrame):
             self.max_tokens_var.set(str(local.get("max_tokens", 12000)))
 
             cloud = config.get("cloud_settings") or {}
-            self.provider_var.set(cloud.get("provider") or "gemini")
-            self.cloud_model_var.set(cloud.get("model_name") or CLOUD_MODELS[0])
+            provider = _provider_code(cloud.get("provider") or "gemini")
+            saved_model = (cloud.get("model_name") or "").strip()
+            self._current_provider = provider
+            self._url_drafts = {
+                "gemini": GEMINI_ENDPOINT,
+                "openai": (cloud.get("base_url") or "").strip(),
+            }
+            self._model_drafts = {
+                "gemini": saved_model if provider == "gemini" else CLOUD_MODELS[0],
+                "openai": saved_model if provider == "openai" else OPENAI_MODELS[0],
+            }
+            self.provider_var.set(_provider_display(provider))
+            self.cloud_url_var.set(self._url_drafts[provider])
+            self.cloud_model_var.set(self._model_drafts[provider])
             self.api_key_var.set(cloud.get("api_key") or "")
             self.cloud_retries_var.set(str(cloud.get("max_retries", 2)))
             self.cloud_max_tokens_var.set(str(cloud.get("max_output_tokens", 0)))
+            self._apply_provider_ui(provider)
 
             self._update_engine_state()
         finally:

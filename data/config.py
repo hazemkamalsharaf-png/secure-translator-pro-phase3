@@ -35,6 +35,7 @@ DEFAULT_CONFIG: dict = {
     },
     "cloud_settings": {
         "provider": "gemini",
+        "base_url": "",
         "model_name": "gemini-2.5-flash",
         "api_key": "",
         "max_retries": 2,
@@ -159,6 +160,7 @@ class ConfigManager:
         if not isinstance(cloud, dict):
             cloud = {}
         cloud["provider"] = (cloud.get("provider") or "gemini").strip()
+        cloud["base_url"] = (cloud.get("base_url") or "").strip()
         cloud["model_name"] = (cloud.get("model_name") or "gemini-2.5-flash").strip()
         cloud["api_key"] = cloud.get("api_key") or ""
         cloud["max_retries"] = self._as_int(cloud.get("max_retries"), 2, minimum=0, maximum=10)

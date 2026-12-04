@@ -1,6 +1,6 @@
-# دليل المستخدم — Secure Translator Pro 2.1.1
+# دليل المستخدم — Secure Translator Pro 2.1.2
 
-# User Guide — Secure Translator Pro 2.1.1
+# User Guide — Secure Translator Pro 2.1.2
 
 هذا الدليل يشرح التطبيق خطوة بخطوة، من أول تشغيل حتى استئناف ترجمة انقطعت.
 This guide walks through the application step by step, from the first launch to resuming an
@@ -15,7 +15,7 @@ interrupted translation.
 تحتاج إلى أحد الأمرين:
 
 - **محرّك محلي:** برنامج LM Studio (أو أي خادم متوافق مع OpenAI) يعمل على جهازك مع نموذج محمَّل. هذا هو الخيار الخاص: لا يخرج النص من جهازك.
-- **محرّك سحابي:** مفتاح Google Gemini من Google AI Studio. أسرع، لكنه يرسل نصّ المستند إلى Google.
+- **محرّك سحابي:** إمّا Google Gemini بمفتاح من Google AI Studio، أو أي خدمة متوافقة مع OpenAI (OpenAI / OpenRouter / Groq / DeepSeek). أسرع، لكنه يرسل نصّ المستند إلى المزوّد الذي تختاره.
 
 وإن أردت ترجمة أدبية جيدة، فاختر نموذجاً كبيراً نسبياً؛ فالنموذج الصغير يميل إلى الاختصار والحذف، وهو ما يرفضه التحقّق التلقائي في التطبيق.
 
@@ -26,7 +26,7 @@ interrupted translation.
 3. لا تحتاج إلى أي معالج تهيئة: تُنشأ مجلّدات البيانات والسجلات والمخرجات تلقائياً.
 4. إن كانت هذه أول مرة، اذهب إلى **Settings** وأكمل إعداد المحرّك (القسم 4)، ثم اختر اللغتين (القسم 3).
 
-الإصدار الظاهر في الشريط الجانبي وأعلى النافذة وفي تبويب «حول» هو `2.1.1`.
+الإصدار الظاهر في الشريط الجانبي وأعلى النافذة وفي تبويب «حول» هو `2.1.2`.
 
 ### 3. اختيار المستند واللغتين
 
@@ -55,7 +55,7 @@ interrupted translation.
 صفحة الإعدادات تبدأ باختيار **نوع الاتصال** (Engine). بمجرد اختيار النوع تظهر تحته لوحة الاتصال الخاصة به فقط، وعليها شارة «● Active connection» وإطار بلون primary:
 
 - **Local (LM Studio / Ollama)** → لوحة **Local server connection**: حقل **Connection link (API URL)**، وحقل **Password / API key** (مخفي بنقاط مع زر Show)، وحقل **Model** مع زر **Detect models**.
-- **Cloud (Google Gemini)** → لوحة **Cloud API connection**: **API endpoint** ثابت من Google، وحقل **Password / API key**، وحقل **Model**.
+- **Cloud API (Gemini / OpenAI-compatible)** → لوحة **Cloud API connection**: اختيار **API provider** بين **Google Gemini** و**OpenAI-compatible API**، ثم **Connection link (API URL)** (قابل للتعديل مع OpenAI-compatible وثابت مع Gemini)، و**Password / API key**، و**Model**.
 
 كل نوع بيحتفظ بعنوانه ومفتاحه وموديله عند التبديل بين الأنواع، والاتنين بيتحفظوا مع بعض عند **Save settings**. الصفحة بترجع تلقائياً لأعلى قسم الاتصال عند تغيير النوع، فمش محتاج تعمل Scroll.
 
@@ -76,8 +76,10 @@ interrupted translation.
 #### الخيار ب — Google Gemini
 
 1. احصل على مفتاح API من Google AI Studio.
-2. **Settings** ← **Engine** ← **Cloud (Google Gemini)**.
-3. في لوحة **Cloud API connection**: يعرض **API endpoint** الثابت (`https://generativelanguage.googleapis.com`)، ثم اختر المزوّد (gemini)، والنموذج (`gemini-2.5-flash` أو `gemini-2.5-pro` أو `gemini-2.0-flash`)، والصق المفتاح في **Password / API key** (يمكن إظهاره بزر **Show**).
+2. **Settings** ← **Engine** ← **Cloud API (Gemini / OpenAI-compatible)**.
+3. في لوحة **Cloud API connection** اختر **API provider**:
+   - **Google Gemini:** اضغط على المزوّد، واللينك هيتعرض ثابت (`https://generativelanguage.googleapis.com`)؛ الصق المفتاح في **Password / API key** واختر النموذج (`gemini-2.5-flash` أو `gemini-2.5-pro` أو `gemini-2.0-flash`).
+   - **OpenAI-compatible API:** اكتب **Connection link (API URL)** الكامل (مثلاً `https://openrouter.ai/api/v1` أو `https://api.openai.com/v1`)، والصق المفتاح، واكتب **Model** بالاسم اللي المزوّد بيطلبه (مثل `gpt-4o-mini` أو `deepseek-chat`).
 4. اضغط **Test API key**؛ تظهر «API key accepted. Model is reachable.»
 5. اضغط **Save settings**.
 
@@ -203,7 +205,7 @@ interrupted translation.
 ### 14. الخصوصية وأين تُحفظ بياناتك
 
 - **الوضع المحلي**: لا يغادر النص جهازك؛ الطلبات تذهب إلى `localhost` فقط.
-- **الوضع السحابي**: يُرسل نصّ المستند إلى Google Gemini عبر مفتاحك.
+- **الوضع السحابي**: يُرسل نصّ المستند إلى المزوّد الذي تحدّده (Google Gemini أو خدمة متوافقة مع OpenAI) عبر مفتاحك ورابط الاتصال اللي كتبته.
 - الإعدادات والقواميس والسجلات كلها محلية. مفتاحا API (المحلي الاختياري والسحابي) يُخزَّنان كنصّ عادي في `config.json` داخل مجلّد بياناتك، فلا تشارك هذا الملف.
 
 ---
@@ -230,7 +232,7 @@ the automatic validation will reject.
 4. On a fresh install, open **Settings**, configure the engine (section 4), pick the languages
    (section 3), then save.
 
-The version shown in the sidebar, the top bar and the About tab is `2.1.1`.
+The version shown in the sidebar, the top bar and the About tab is `2.1.2`.
 
 ### 3. Choosing a document and the languages
 
@@ -262,7 +264,9 @@ guidance are tuned for Arabic↔English; other pairs use the generic ratios and 
 Settings starts with the **connection type** (Engine). Choosing a type immediately reveals that type's connection panel underneath, marked **● Active connection** with a primary-coloured border:
 
 - **Local (LM Studio / Ollama)** → **Local server connection** panel with **Connection link (API URL)**, **Password / API key** (masked, with Show) and **Model** plus **Detect models**.
-- **Cloud (Google Gemini)** → **Cloud API connection** panel with the fixed Google **API endpoint**, **Password / API key** and **Model**.
+- **Cloud API (Gemini / OpenAI-compatible)** → **Cloud API connection** panel with an **API provider**
+  choice, an editable **Connection link (API URL)** (fixed only for Gemini), **Password / API key** and
+  **Model**.
 
 Each type keeps its own link, key and model when you switch, and both sets are saved by **Save settings**. The page scrolls back to the connection section when the type changes, so no manual scrolling is needed.
 
@@ -287,10 +291,14 @@ Each type keeps its own link, key and model when you switch, and both sets are s
 #### Option B — Google Gemini
 
 1. Get an API key from Google AI Studio.
-2. **Settings** → **Engine** → **Cloud (Google Gemini)**.
-3. In the **Cloud API connection** panel, the fixed **API endpoint** is shown first; then keep the
-   provider (gemini), choose a model (`gemini-2.5-flash`, `gemini-2.5-pro` or `gemini-2.0-flash`) and
-   paste the key into **Password / API key** (use **Show** to reveal it).
+2. **Settings** → **Engine** → **Cloud API (Gemini / OpenAI-compatible)**.
+3. In the **Cloud API connection** panel, choose the **API provider**:
+   - **Google Gemini:** its endpoint is shown fixed
+     (`https://generativelanguage.googleapis.com`); paste the key into **Password / API key** and pick a
+     model (`gemini-2.5-flash`, `gemini-2.5-pro` or `gemini-2.0-flash`).
+   - **OpenAI-compatible API:** type the full **Connection link (API URL)** (for example
+     `https://openrouter.ai/api/v1` or `https://api.openai.com/v1`), paste the key and enter the exact
+     **Model** id your provider expects (for example `gpt-4o-mini` or `deepseek-chat`).
 4. Press **Test API key**; you should see "API key accepted. Model is reachable."
 5. Press **Save settings**.
 
@@ -432,6 +440,7 @@ appear.
 ### 14. Privacy and where your data lives
 
 - **Local mode:** the text never leaves your machine; requests go to `localhost` only.
-- **Cloud mode:** the document text is sent to Google Gemini with your key.
+- **Cloud mode:** the document text is sent to the provider you configure (Google Gemini, or an
+  OpenAI-compatible service at the URL you enter) using your key.
 - Settings, glossaries and logs are all local. Both API keys (the optional local one and the cloud one)
   are stored as plain text in `config.json` inside your data folder, so do not share that file.

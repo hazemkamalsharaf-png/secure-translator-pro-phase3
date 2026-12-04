@@ -95,6 +95,27 @@ class TestMainWindowSmoke(unittest.TestCase):
         self.assertTrue(hasattr(settings_tab, "api_key_var"))
         self.assertTrue(hasattr(settings_tab, "cloud_model_var"))
 
+        # A manual OpenAI-compatible endpoint can be typed and saved.
+        settings_tab.provider_var.set("OpenAI-compatible API")
+        settings_tab._on_provider_change()
+        self.app.update()
+        self.assertEqual(str(settings_tab.cloud_url_entry.cget("state")), "normal")
+        settings_tab.cloud_url_var.set("https://api.example.com/v1")
+        settings_tab.cloud_model_var.set("my-model")
+        settings_tab.api_key_var.set("secret")
+        settings_tab.save()
+        self.app.update()
+        cloud = settings_tab.config_manager.get("cloud_settings")
+        self.assertEqual(cloud["provider"], "openai")
+        self.assertEqual(cloud["base_url"], "https://api.example.com/v1")
+        self.assertEqual(cloud["model_name"], "my-model")
+        self.assertEqual(cloud["api_key"], "secret")
+
+        settings_tab.provider_var.set("Google Gemini")
+        settings_tab._on_provider_change()
+        self.app.update()
+        self.assertEqual(str(settings_tab.cloud_url_entry.cget("state")), "disabled")
+
         # Toast overlay shows and clears without leaking windows.
         toast = self.app.tabs["translation"]._toast
         toast.show("Test", "A short message", "success", duration=500)

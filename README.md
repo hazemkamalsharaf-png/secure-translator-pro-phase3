@@ -1,6 +1,6 @@
 # Secure Translator Pro
 
-[![Version](https://img.shields.io/badge/version-2.1.1-4f46e5.svg)](https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases)
+[![Version](https://img.shields.io/badge/version-2.1.2-4f46e5.svg)](https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(64--bit)-lightgrey.svg)]()
@@ -9,7 +9,7 @@
 > A private desktop studio for long-form literary translation, powered by a four-agent pipeline over a local or cloud model.
 
 - **المستودع / Repository:** <https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3>
-- **الإصدار / Version:** `v2.1.1`
+- **الإصدار / Version:** `v2.1.2`
 - **الترخيص / License:** MIT (© 2026 Hazem Kamal Sharaf)
 - **التوثيق / Docs:** [دليل المستخدم](docs/USER_GUIDE.md) · [User guide](docs/USER_GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md)
 
@@ -30,14 +30,18 @@
 | 2 | وكيل المراجعة | يقارن المسودة بالنص الأصلي جملةً بجملة ويصحّح الأخطاء والحذف والإضافة واتساق المصطلحات |
 | 3 | وكيل الصياغة الصوتية (الخبير الثقافي) | يضبط التعابير الاصطلاحية والفكاهة وأصوات الشخصيات دون تغيير المعنى |
 
+### ما الجديد في 2.1.2
+
+- **إضافة API يدوي بالكامل:** في نوع الاتصال السحابي بقى عندك اختيار **API provider** بين **Google Gemini** و**OpenAI-compatible API**. لو اخترت OpenAI-compatible بتكتب بنفسك:
+  - **Connection link (API URL)** — لينك الـ API الكامل، مثال `https://openrouter.ai/api/v1` أو `https://api.openai.com/v1`.
+  - **Password / API key** — مفتاح المزوّد.
+  - **Model** — اسم الموديل بالظبط زي ما المزوّد بيطلبه.
+- مفيش endpoint ثابت لجوجل؛Endpoint جوجل بيظهر فقط لما تختار Gemini، وأي مزوّد متوافق مع OpenAI (OpenRouter، Groq، DeepSeek، Together…) بيشتغل بنفس الحقول.
+- باقي إصلاح 2.1.1: حقول الاتصال بتظهر تحت نوع الاتصال مباشرة، من غير Scroll.
+
 ### ما الجديد في 2.1.1
 
-- **إصلاح تبويب الإعدادات:** لما تختار نوع الاتصال (محلي أو سحابي) بتظهر فورًا لوحة الاتصال الخاصة بيه تحت الاختيار مباشرة، وفيها:
-  - **Connection link (API URL)** — لينك السيرفر المحلي.
-  - **Password / API key** — الباسورد أو مفتاح الـ API (مع زر إظهار/إخفاء).
-  - **Model** — اسم الموديل، مع زر اكتشاف الموديلات للسيرفر المحلي.
-  - السحابي بيعرض **API endpoint** الثابت الخاص بـ Gemini + المفتاح + الموديل.
-- نقلنا اللغة والمجلدات والمظهر لأسفل الإعدادات، فمش محتاج تعمل Scroll عشان توصل لبيانات الاتصال.
+- إصلاح تبويب الإعدادات بترتيب البطاقات وإظهار لوحة الاتصال المختارة فقط، مع حفظ قيم كل نوع عند التبديل.
 
 ### ما الجديد في 2.1.0
 
@@ -48,7 +52,7 @@
 | الميزة | التفصيل |
 |---|---|
 | خط أنابيب رباعي المراحل | تحليل أسلوب مرة واحدة + مسودة + مراجعة + صياغة صوتية لكل قطعة |
-| تشغيل محلي أو سحابي | أي خادم متوافق مع OpenAI (LM Studio وغيره) على `localhost:1234`، أو Google Gemini بمفتاح API |
+| تشغيل محلي أو سحابي | أي خادم متوافق مع OpenAI (LM Studio وغيره) على `localhost:1234`، أو أي API سحابي متوافق مع OpenAI (OpenAI / OpenRouter / Groq / DeepSeek)، أو Google Gemini بمفتاح API |
 | تقطيع ذكي | قطع بحدود 400 كلمة عند حدود الفقرات والجمل، مع سياق من آخر جملتين للقطعة السابقة |
 | قاموس مُفلتر لكل قطعة | لا تُحقن إلا المصطلحات الموجودة فعلاً في نص القطعة الحالية |
 | تحقّق تلقائي من المخرجات | نسب طول الكلمات، ونسبة الحروف العربية، وكشف أنماط الاعتذار أو تسرّب الوسوم |
@@ -119,13 +123,14 @@ python main.py
 | مهلة الطلب / إعادة المحاولة | 300 ثانية / 2 | بين 5–3600 ثانية، و0–10 مرات |
 | حدّ رموز الإخراج | 12000 | `0` يلغي الحدّ |
 | مزوّد السحابة / النموذج | `gemini` / `gemini-2.5-flash` | أو `gemini-2.5-pro`، `gemini-2.0-flash` |
-| مفتاح Gemini API | فارغ | يُخزَّن محلياً في `config.json` |
+| مفتاح السحابة / الباسورد | فارغ | يُخزَّن محلياً في `config.json` ويُرسل للمزوّد الذي تحدّده فقط |
 | اللغة المصدر / الهدف | `en` → `ar` | خمس لغات: `en`, `ar`, `fr`, `de`, `es` |
 
 **إعداد LM Studio:** شغّل الخادم المحلي ← Settings ← المحرّك = Local ← "Detect models" ← "Test connection".
-**إعداد Gemini:** احصل على مفتاح من Google AI Studio ← Settings ← المحرّك = Cloud ← الصق المفتاح ← "Test API key".
+**إعداد Gemini:** احصل على مفتاح من Google AI Studio ← Settings ← المحرّك = Cloud ← اختر المزوّد Gemini ← الصق المفتاح ← "Test API key".
+**إعداد API يدوي:** Settings ← المحرّك = Cloud ← اختر **OpenAI-compatible API** ← اكتب رابط الـ API والمفتاح واسم الموديل ← "Test API key".
 
-> المحرّك السحابي يرسل نصّ المستند إلى Google فقط. الوضع المحلي لا يرسل شيئاً خارج جهازك.
+> المحرّك السحابي يرسل نصّ المستند إلى المزوّد الذي تحدّده فقط (Google Gemini أو خدمة متوافقة مع OpenAI). الوضع المحلي لا يرسل شيئاً خارج جهازك.
 
 ### صيغ الملفات والحدود
 
@@ -173,14 +178,18 @@ Translation runs through **four agents**: a single document-level style analysis
 | 2 | Critic | Compares the draft with the source sentence by sentence and fixes mistranslations, omissions, additions and term drift |
 | 3 | Voice & Idiom Polish | Repairs literal idioms, humour and flat character voices without changing meaning |
 
+### What's new in 2.1.2
+
+- **Manual cloud API support:** the cloud connection now has an **API provider** choice between **Google Gemini** and **OpenAI-compatible API**. For OpenAI-compatible services you type the details yourself:
+  - **Connection link (API URL)** — the full API URL, e.g. `https://openrouter.ai/api/v1` or `https://api.openai.com/v1`.
+  - **Password / API key** — your provider key.
+  - **Model** — the exact model id your provider expects.
+- No fixed Google endpoint: Gemini's endpoint is used only when Gemini is selected, and any OpenAI-compatible provider (OpenRouter, Groq, DeepSeek, Together…) works through the same fields.
+- Keeps the 2.1.1 fix: connection fields appear directly under the selected connection type, without scrolling.
+
 ### What's new in 2.1.1
 
-- **Settings connection fix:** choosing the connection type (local or cloud) now shows that type's connection panel immediately underneath:
-  - **Connection link (API URL)** for the local server.
-  - **Password / API key** with a show/hide toggle.
-  - **Model** (with model detection for local servers).
-  - Cloud shows the fixed **Gemini API endpoint**, key and model.
-- Language, folders and appearance moved below the connection section, so the connection fields no longer require scrolling.
+- Settings reordered so the selected connection panel appears first and only that panel is shown; each engine keeps its values when switching.
 
 ### What's new in 2.1.0
 
@@ -191,7 +200,7 @@ A complete UI rebuild on a shared design system (cards, badges, toasts, styled d
 | Feature | Detail |
 |---|---|
 | Four-stage pipeline | One style analysis per document, then draft + critique + voice polish for every chunk |
-| Local or cloud | Any OpenAI-compatible server (LM Studio and similar) at `localhost:1234`, or Google Gemini with an API key |
+| Local or cloud | Any OpenAI-compatible server (LM Studio and similar) at `localhost:1234`, any OpenAI-compatible cloud API (OpenAI, OpenRouter, Groq, DeepSeek), or Google Gemini with an API key |
 | Smart chunking | 400-word target, split at paragraph and sentence boundaries, with context from the previous chunk's last two sentences |
 | Per-chunk glossary | Only terms that actually occur in the current chunk are injected into the prompt |
 | Output validation | Word-count ratio ranges, Arabic letter share, refusal/commentary detection and leaked-tag detection |
@@ -261,14 +270,15 @@ All settings live in the **Settings** tab:
 | Password / API key (local) | empty | For authenticated servers; LM Studio does not need it |
 | Timeout / Retries | 300 s / 2 | 5–3600 seconds, 0–10 retries |
 | Max output tokens | 12000 | `0` disables the cap |
-| Cloud provider / model | `gemini` / `gemini-2.5-flash` | or `gemini-2.5-pro`, `gemini-2.0-flash` |
-| Gemini password / API key | empty | stored locally in `config.json` |
+| Cloud provider / model | `gemini` / `gemini-2.5-flash` | or `openai` with any URL/model your provider gives you |
+| Cloud password / API key | empty | stored locally and sent only to the provider you configure |
 | Source / target language | `en` → `ar` | five languages: `en`, `ar`, `fr`, `de`, `es` |
 
 **LM Studio:** Start the local server ← Settings ← Engine = Local ← "Detect models" ← "Test connection".
-**Gemini:** Get a key from Google AI Studio ← Settings ← Engine = Cloud ← paste the key ← "Test API key".
+**Gemini:** Get a key from Google AI Studio ← Settings ← Engine = Cloud ← provider Gemini ← paste the key ← "Test API key".
+**Manual API:** Settings ← Engine = Cloud ← provider **OpenAI-compatible API** ← enter the API URL, key and model ← "Test API key".
 
-> The cloud engine sends document text to Google, nothing else. Local mode sends nothing off your machine.
+> The cloud engine sends document text only to the provider you configure (Google Gemini or an OpenAI-compatible API). Local mode sends nothing off your machine.
 
 ### File formats and limits
 

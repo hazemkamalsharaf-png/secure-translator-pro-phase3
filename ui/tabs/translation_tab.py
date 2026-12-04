@@ -789,10 +789,21 @@ class TranslationTab(ctk.CTkFrame):
         mode = self.config_manager.get("engine_mode") or "local"
         if mode == "cloud":
             settings = self.config_manager.get("cloud_settings") or {}
-            if not (settings.get("api_key") or "").strip():
-                self._toast.show(t("toast_warning"), t("trans_missing_api_key"), "warning")
-                self.winfo_toplevel().select_tab("settings")
-                return False
+            provider = (settings.get("provider") or "gemini").strip().lower()
+            if provider in ("gemini", "google"):
+                if not (settings.get("api_key") or "").strip():
+                    self._toast.show(t("toast_warning"), t("trans_missing_api_key"), "warning")
+                    self.winfo_toplevel().select_tab("settings")
+                    return False
+            else:
+                if not (settings.get("base_url") or "").strip():
+                    self._toast.show(t("toast_warning"), t("trans_missing_cloud_url"), "warning")
+                    self.winfo_toplevel().select_tab("settings")
+                    return False
+                if not (settings.get("model_name") or "").strip():
+                    self._toast.show(t("toast_warning"), t("trans_missing_cloud_model"), "warning")
+                    self.winfo_toplevel().select_tab("settings")
+                    return False
         return True
 
     def cancel_translation(self, confirm: bool = True) -> None:

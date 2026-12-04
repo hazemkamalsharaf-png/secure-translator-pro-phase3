@@ -11,6 +11,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 No unreleased changes yet.
 
+## [2.1.2] - 2026-12-04
+
+### Added
+
+- **Manual OpenAI-compatible cloud API.** The cloud connection now has an **API provider** selector
+  (`Google Gemini` or `OpenAI-compatible API`). For the latter you enter the full **Connection link
+  (API URL)**, **Password / API key** and **Model** yourself, so OpenAI, OpenRouter, Groq, DeepSeek,
+  Together and any other compatible service work without code changes.
+- `cloud_settings.base_url` stores the manual endpoint; `_call_cloud_openai()` uses the same
+  retry/truncation/error handling as the local transport and gives actionable messages for a missing
+  URL, missing model, rejected key or connection failure.
+
+### Changed
+
+- The Gemini endpoint is no longer shown as a fixed, read-only field. It is used only when the
+  Gemini provider is selected; choosing OpenAI-compatible makes the URL field editable.
+- The engine refuses to start a cloud run with a clear warning when the manual URL or model is
+  missing.
+- Docs, config defaults, installer fallback and release pipeline bumped to 2.1.2.
+
 ## [2.1.1] - 2026-12-04
 
 ### Fixed
@@ -190,7 +210,8 @@ over from the 1.0.x line.
 Dates are taken from the repository tags. In this repository the `v1.0.1` and `v1.0.2` tags were
 created before the `v1.0.0` tag.
 
-[Unreleased]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/compare/v2.1.1...HEAD
+[Unreleased]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/compare/v2.1.2...HEAD
+[2.1.2]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.2
 [2.1.1]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.1
 [2.1.0]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.0
 [1.0.3]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v1.0.3

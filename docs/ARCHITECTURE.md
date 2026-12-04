@@ -1,4 +1,4 @@
-# Architecture — Secure Translator Pro 2.1.1
+# Architecture — Secure Translator Pro 2.1.2
 
 This document describes how the application is put together today, as implemented in the repository.
 It is meant for contributors who need to change behaviour without breaking the translation pipeline or
@@ -243,11 +243,15 @@ run; it survives cancellation and failure.
   responses and non-JSON bodies retry after `2 * (attempt + 1)` seconds of backoff.
   `finish_reason == "length"` raises `OutputTruncatedError` with the partial content (plus reasoning
   content when the server returns it).
-- **Cloud transport** — `_load_gemini()` imports `google.genai` first and falls back to
-  `google.generativeai`, so no cloud package is imported at startup. The client is cached per API
+- **Cloud transport** — `_call_llm()` dispatches on `cloud_settings.provider`: `gemini`/`google`
+  go to `_call_cloud_gemini()`, everything else is treated as an OpenAI-compatible service by
+  `_call_cloud_openai()`. The latter calls `<base_url>/chat/completions` with
+  `Authorization: Bearer <api_key>`, retries timeouts/connection errors/5xx with backoff, explains
+  401/403 as a rejected key and turns `finish_reason == "length"` into `OutputTruncatedError`.
+  Gemini's path uses `_load_gemini()`, which imports `google.genai` first and falls back to
+  `google.generativeai`, so no cloud package is imported at startup; the client is cached per API
   key. The legacy SDK's `MAX_TOKENS` finish reason becomes `OutputTruncatedError`; `429`, `5xx`,
-  `UNAVAILABLE`, `ResourceExhausted` and deadline messages retry with backoff; everything else is
-  surfaced with the model name in the message.
+  `UNAVAILABLE`, `ResourceExhausted` and deadline messages retry with backoff.
 - The orchestrator exposes `close()` to release the HTTP session; the engine calls it in `finally`.
 
 ## 6. UI structure
@@ -270,7 +274,8 @@ a 1 px divider, and the body where every tab is gridded and shown/hidden with `g
 - **Settings tab** — stacked cards inside a scroll frame, plus a fixed save bar. The engine card is
   first, followed immediately by the connection panel for the selected type: **Local server
   connection** (`Connection link (API URL)`, `Password / API key`, `Model`, Detect models) or
-  **Cloud API connection** (fixed Gemini endpoint, `Password / API key`, `Model`). Language, folders
+  **Cloud API connection** (provider selector, editable `Connection link (API URL)` for
+  OpenAI-compatible providers, `Password / API key`, `Model`). Language, folders
   and appearance come after. `_update_engine_state()` grids the active card, removes the other, sets
   the **● Active connection** badge/border and scrolls the page back to the connection section.
   The local panel includes the bearer key, and both the local header helper (`_local_headers()`) and
@@ -330,7 +335,7 @@ threads and poll a result field with `after(...)`.
 | `recent_files` | list of up to 8 strings | `[]` |
 | `window_geometry` | Tk geometry string | `""` |
 | `local_settings` | object | URL, empty API key, `local-model`, 300 s, 2 retries, 12000 tokens |
-| `cloud_settings` | object | provider `gemini`, `gemini-2.5-flash`, empty key, 2 retries, 0 max tokens |
+| `cloud_settings` | object | provider `gemini`, empty `base_url`, `gemini-2.5-flash`, empty key, 2 retries, 0 max tokens |
 
 ### `glossary.db` (SQLite)
 
@@ -366,12 +371,12 @@ case-insensitive equality match. `backup()` copies the database with SQLite's on
 build_app.py ──► PyInstaller (--onedir --windowed, excludes torch & co.) ──► dist/SecureTranslatorPro/
       │                                                                             │
       └─ cleans build/, dist/ and the generated .spec                                ▼
-build_release.py ──► build_app.py ──► ISCC installer.iss ──► output/SecureTranslatorPro_2.1.1_Setup.exe
+build_release.py ──► build_app.py ──► ISCC installer.iss ──► output/SecureTranslatorPro_2.1.2_Setup.exe
                           │                    │
                           └─ verifies the exe   └─ Inno Setup: {autopf}\SecureTranslatorPro,
                                                   admin, x64, lzma2, English + Arabic
-                          └─ portable ZIP ──► output/SecureTranslatorPro_2.1.1_portable.zip
-                          └─ --github ──► gh release create/upload (tag v2.1.1)
+                          └─ portable ZIP ──► output/SecureTranslatorPro_2.1.2_portable.zip
+                          └─ --github ──► gh release create/upload (tag v2.1.2)
 ```
 
 - `build_app.py` builds the PyInstaller command line instead of shipping a spec: `--onedir`,
@@ -399,7 +404,7 @@ These are known, and worth knowing before changing related code:
 - **Glossary backups are API-only.** `GlossaryManager.backup()` has no button in the UI yet.
 - **The 20 MB limit is UI-only.** `MAX_FILE_BYTES` lives in `ui/tabs/translation_tab.py`; the engine
   does not repeat the check.
-- **Cloud mode needs the optional Gemini SDK.** It is imported lazily, so a local-only installation
-  runs without it.
-- **Version strings** are centralised in `version.py`; `installer.iss` keeps a `2.1.1` fallback for
+- **Cloud mode needs the optional Gemini SDK only for the Gemini provider.** It is imported lazily,
+  so a local-only installation runs without it; OpenAI-compatible providers use plain `requests`.
+- **Version strings** are centralised in `version.py`; `installer.iss` keeps a `2.1.2` fallback for
   manual `ISCC` runs and `build_release.py` passes `/DMyAppVersion=…`.

@@ -11,6 +11,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 No unreleased changes yet.
 
+## [2.1.3] - 2026-12-04
+
+### Fixed
+
+- **Invisible connection inputs in Settings.** The `API provider`, `Connection link (API URL)`,
+  `Model` and `Password / API key` widgets were created with the card body as their Tk parent and then
+  packed into a sibling row with `pack(in_=row)`. On some DPI/screen configurations Tk did not render
+  them inside the row, while the normally-parented `Retries` and `Max output tokens` entries stayed
+  visible. `_row()` now builds each control **inside its own row**, so all four widgets are packed,
+  mapped, editable and styled exactly like the working numeric fields.
+- The UI smoke test now asserts that every cloud connection widget is packed, mapped and wider than
+  100 px, preventing a silent regression.
+
 ## [2.1.2] - 2026-12-04
 
 ### Added
@@ -210,7 +223,8 @@ over from the 1.0.x line.
 Dates are taken from the repository tags. In this repository the `v1.0.1` and `v1.0.2` tags were
 created before the `v1.0.0` tag.
 
-[Unreleased]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/compare/v2.1.2...HEAD
+[Unreleased]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/compare/v2.1.3...HEAD
+[2.1.3]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.3
 [2.1.2]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.2
 [2.1.1]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.1
 [2.1.0]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.0

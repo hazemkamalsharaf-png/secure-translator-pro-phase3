@@ -7,7 +7,7 @@ the app always matches the tag of a published release.
 APP_NAME = "Secure Translator Pro"
 APP_SHORT_NAME = "SecureTranslator"
 APP_SLUG = "SecureTranslatorPro"
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.1.3"
 APP_VERSION_TAG = f"v{APP_VERSION}"
 
 REPO_OWNER = "hazemkamalsharaf-png"

@@ -1,6 +1,6 @@
 # Secure Translator Pro
 
-[![Version](https://img.shields.io/badge/version-2.1.2-4f46e5.svg)](https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases)
+[![Version](https://img.shields.io/badge/version-2.1.3-4f46e5.svg)](https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(64--bit)-lightgrey.svg)]()
@@ -9,7 +9,7 @@
 > A private desktop studio for long-form literary translation, powered by a four-agent pipeline over a local or cloud model.
 
 - **المستودع / Repository:** <https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3>
-- **الإصدار / Version:** `v2.1.2`
+- **الإصدار / Version:** `v2.1.3`
 - **الترخيص / License:** MIT (© 2026 Hazem Kamal Sharaf)
 - **التوثيق / Docs:** [دليل المستخدم](docs/USER_GUIDE.md) · [User guide](docs/USER_GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md)
 
@@ -29,6 +29,11 @@
 | 1 | وكيل المسودة | ينتج ترجمة أولية للقطعة ملتزمًّٰا بالقواميس والسياق وبأسلوب المستند |
 | 2 | وكيل المراجعة | يقارن المسودة بالنص الأصلي جملةً بجملة ويصحّح الأخطاء والحذف والإضافة واتساق المصطلحات |
 | 3 | وكيل الصياغة الصوتية (الخبير الثقافي) | يضبط التعابير الاصطلاحية والفكاهة وأصوات الشخصيات دون تغيير المعنى |
+
+### ما الجديد في 2.1.3
+
+- **إصلاح اختفاء حقول الاتصال:** حقول **API provider** و**Connection link (API URL)** و**Model** و**Password / API key** كانت بتترسم كأبناء لبطاقة الإعدادات وبتتحط جوه صف تاني، فكانت بتختفي على بعض إعدادات التكبير/الشاشة. اتصلح parenting خلاص، وكل حقل بقى جوه صفه مباشرة بنفس ستايل حقول Retries وMax output tokens.
+- اتأكدنا إن الحقول الأربعة ظاهرة وقابلة للكتابة، و**Save settings** و**Test API key** بيقروا منها مباشرة.
 
 ### ما الجديد في 2.1.2
 
@@ -177,6 +182,15 @@ Translation runs through **four agents**: a single document-level style analysis
 | 1 | Drafting | Produces the first translation, constrained by the glossary, context and the blueprint |
 | 2 | Critic | Compares the draft with the source sentence by sentence and fixes mistranslations, omissions, additions and term drift |
 | 3 | Voice & Idiom Polish | Repairs literal idioms, humour and flat character voices without changing meaning |
+
+### What's new in 2.1.3
+
+- **Fixed invisible connection inputs:** the **API provider**, **Connection link (API URL)**, **Model**
+  and **Password / API key** widgets were created under the card body but packed into a sibling row,
+  which made them disappear on some DPI/screen setups. They are now created inside their row and use
+  the same styling as the working Retries and Max output tokens fields.
+- Verified that all four widgets are mapped and editable, and that **Save settings** / **Test API key**
+  read directly from them.
 
 ### What's new in 2.1.2
 

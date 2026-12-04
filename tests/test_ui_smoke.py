@@ -95,6 +95,17 @@ class TestMainWindowSmoke(unittest.TestCase):
         self.assertTrue(hasattr(settings_tab, "api_key_var"))
         self.assertTrue(hasattr(settings_tab, "cloud_model_var"))
 
+        # Every connection widget must be packed, mapped and inside its row.
+        for widget in (
+            settings_tab.provider_combo,
+            settings_tab.cloud_url_entry,
+            settings_tab.cloud_model_combo,
+            settings_tab.api_entry,
+        ):
+            self.assertEqual(widget.winfo_manager(), "pack")
+            self.assertTrue(widget.winfo_ismapped())
+            self.assertGreater(widget.winfo_width(), 100)
+
         # A manual OpenAI-compatible endpoint can be typed and saved.
         settings_tab.provider_var.set("OpenAI-compatible API")
         settings_tab._on_provider_change()

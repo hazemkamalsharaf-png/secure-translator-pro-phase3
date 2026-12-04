@@ -149,11 +149,18 @@ class SettingsTab(ctk.CTkFrame):
             width=self.LABEL_WIDTH,
         )
 
-    def _row(self, card, label_text: str, control) -> ctk.CTkFrame:
+    def _row(self, card, label_text: str, control_factory) -> ctk.CTkFrame:
+        """Create a label + control row; the control is parented to the row.
+
+        The control must be created with ``row`` as its master. Building it
+        inside the row is what keeps the entry/combobox visible and clipped to
+        the card on every DPI scale.
+        """
         row = ctk.CTkFrame(card.body_frame, fg_color="transparent")
         row.pack(fill="x", pady=(0, 11))
         self._label(row, label_text).pack(side="left", padx=(0, 10))
-        control.pack(in_=row, side="left", fill="x", expand=True)
+        control = control_factory(row)
+        control.pack(side="left", fill="x", expand=True)
         return row
 
     def _entry(self, parent, variable, placeholder: str = "", width: int | None = None) -> ctk.CTkEntry:
@@ -323,35 +330,48 @@ class SettingsTab(ctk.CTkFrame):
         self.local_badge.pack(anchor="w", pady=(0, 10))
 
         self.base_url_var = ctk.StringVar(value=local.get("base_url") or DEFAULT_CONFIG["local_settings"]["base_url"])
-        self._row(card, t("settings_base_url"), self._entry(card.body_frame, self.base_url_var,
-                                                            "http://localhost:1234/v1/chat/completions"))
+        self._row(
+            card,
+            t("settings_base_url"),
+            lambda row: self._entry(row, self.base_url_var, "http://localhost:1234/v1/chat/completions"),
+        )
         self._hint(card.body_frame, t("settings_base_url_help"))
 
-        local_api_row = ctk.CTkFrame(card.body_frame, fg_color="transparent")
         self.local_api_key_var = ctk.StringVar(value=local.get("api_key") or "")
-        self.local_api_entry = self._entry(
-            local_api_row, self.local_api_key_var, t("settings_local_api_placeholder")
-        )
-        self.local_api_entry.configure(show="•")
-        self.local_api_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        self.local_api_toggle = SecondaryButton(
-            local_api_row, text=t("settings_show"),
-            command=self._toggle_local_api_visibility, height=38, width=76,
-        )
-        self.local_api_toggle.pack(side="left")
-        self._row(card, t("settings_local_api"), local_api_row)
+
+        def make_local_api_row(row):
+            api_row = ctk.CTkFrame(row, fg_color="transparent")
+            self.local_api_entry = self._entry(
+                api_row, self.local_api_key_var, t("settings_local_api_placeholder")
+            )
+            self.local_api_entry.configure(show="•")
+            self.local_api_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+            self.local_api_toggle = SecondaryButton(
+                api_row, text=t("settings_show"),
+                command=self._toggle_local_api_visibility, height=38, width=76,
+            )
+            self.local_api_toggle.pack(side="left")
+            return api_row
+
+        self._row(card, t("settings_local_api"), make_local_api_row)
         self._hint(card.body_frame, t("settings_local_api_help"))
 
-        model_row = ctk.CTkFrame(card.body_frame, fg_color="transparent")
         self.model_name_var = ctk.StringVar(value=local.get("model_name") or "local-model")
-        self.model_combo = self._combo(model_row, self.model_name_var, [self.model_name_var.get()])
-        self.model_combo.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        self.fetch_btn = SecondaryButton(
-            model_row, text=t("settings_fetch_models"), command=self._fetch_models,
-            height=38, width=124, icon_name="refresh",
-        )
-        self.fetch_btn.pack(side="left")
-        self._row(card, t("settings_model_name"), model_row)
+
+        def make_model_row(row):
+            model_row = ctk.CTkFrame(row, fg_color="transparent")
+            self.model_combo = self._combo(
+                model_row, self.model_name_var, [self.model_name_var.get()]
+            )
+            self.model_combo.pack(side="left", fill="x", expand=True, padx=(0, 8))
+            self.fetch_btn = SecondaryButton(
+                model_row, text=t("settings_fetch_models"), command=self._fetch_models,
+                height=38, width=124, icon_name="refresh",
+            )
+            self.fetch_btn.pack(side="left")
+            return model_row
+
+        self._row(card, t("settings_model_name"), make_model_row)
 
         numbers = ctk.CTkFrame(card.body_frame, fg_color="transparent")
         numbers.pack(fill="x", pady=(0, 6))
@@ -409,45 +429,61 @@ class SettingsTab(ctk.CTkFrame):
         }
 
         self.provider_var = ctk.StringVar(value=_provider_display(self._current_provider))
-        self.provider_combo = self._combo(
-            card.body_frame,
-            self.provider_var,
-            [label for label, _value in _provider_choices()],
-            state="readonly",
-            command=self._on_provider_change,
-        )
-        self._row(card, t("settings_provider"), self.provider_combo)
+
+        def make_provider(row):
+            self.provider_combo = self._combo(
+                row,
+                self.provider_var,
+                [label for label, _value in _provider_choices()],
+                state="readonly",
+                command=self._on_provider_change,
+            )
+            return self.provider_combo
+
+        self._row(card, t("settings_provider"), make_provider)
 
         initial_url = self._url_drafts[self._current_provider]
         self.cloud_url_var = ctk.StringVar(value=initial_url)
-        self.cloud_url_entry = self._entry(
-            card.body_frame, self.cloud_url_var, GEMINI_ENDPOINT
-        )
-        self._row(card, t("settings_base_url"), self.cloud_url_entry)
+
+        def make_cloud_url(row):
+            self.cloud_url_entry = self._entry(row, self.cloud_url_var, GEMINI_ENDPOINT)
+            return self.cloud_url_entry
+
+        self._row(card, t("settings_base_url"), make_cloud_url)
         self.cloud_url_hint = self._hint(card.body_frame, t("settings_cloud_url_help"))
         # Backwards-compatible name used by older probes.
         self.cloud_endpoint_var = self.cloud_url_var
 
         self.cloud_model_var = ctk.StringVar(value=self._model_drafts[self._current_provider])
-        self.cloud_model_combo = self._combo(
-            card.body_frame,
-            self.cloud_model_var,
-            CLOUD_MODELS if self._current_provider == "gemini" else OPENAI_MODELS,
-        )
-        self._row(card, t("settings_model_name"), self.cloud_model_combo)
+
+        def make_cloud_model(row):
+            self.cloud_model_combo = self._combo(
+                row,
+                self.cloud_model_var,
+                CLOUD_MODELS if self._current_provider == "gemini" else OPENAI_MODELS,
+            )
+            return self.cloud_model_combo
+
+        self._row(card, t("settings_model_name"), make_cloud_model)
         self._hint(card.body_frame, t("settings_cloud_model_help"))
 
-        api_row = ctk.CTkFrame(card.body_frame, fg_color="transparent")
         self.api_key_var = ctk.StringVar(value=cloud.get("api_key") or "")
-        self.api_entry = self._entry(api_row, self.api_key_var, t("settings_api_key_placeholder"))
-        self.api_entry.configure(show="•")
-        self.api_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        self.api_toggle = SecondaryButton(
-            api_row, text=t("settings_show"), command=self._toggle_api_visibility,
-            height=38, width=76,
-        )
-        self.api_toggle.pack(side="left")
-        self._row(card, t("settings_cloud_api_key"), api_row)
+
+        def make_cloud_api_row(row):
+            api_row = ctk.CTkFrame(row, fg_color="transparent")
+            self.api_entry = self._entry(
+                api_row, self.api_key_var, t("settings_api_key_placeholder")
+            )
+            self.api_entry.configure(show="•")
+            self.api_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+            self.api_toggle = SecondaryButton(
+                api_row, text=t("settings_show"), command=self._toggle_api_visibility,
+                height=38, width=76,
+            )
+            self.api_toggle.pack(side="left")
+            return api_row
+
+        self._row(card, t("settings_cloud_api_key"), make_cloud_api_row)
         self._hint(card.body_frame, t("settings_api_key_help"))
 
         numbers = ctk.CTkFrame(card.body_frame, fg_color="transparent")

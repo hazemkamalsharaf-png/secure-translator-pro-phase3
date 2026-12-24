@@ -32,7 +32,7 @@ class StyledButton(ctk.CTkButton):
         base = dict(
             text=text,
             image=image,
-            compound="left" if image else "text",
+            compound="left",
             font=btn_font,
             height=height,
             corner_radius=theme.radius("sm"),

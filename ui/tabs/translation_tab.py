@@ -63,6 +63,7 @@ class TranslationTab(ctk.CTkFrame):
         self._selected_token = 0
         self._document = None
         self._output_path = ""
+        self._start_when_loaded = False
         self._started_at = None
         self._eta_job = None
         self._stacked = False
@@ -112,6 +113,8 @@ class TranslationTab(ctk.CTkFrame):
                     self._apply_error(payload[0])
                 elif kind == "complete":
                     self._apply_complete(payload[0])
+                elif kind == "review":
+                    self._apply_review(*payload)
                 elif kind == "cancelled":
                     self._apply_cancelled(payload[0] if payload else "")
             except Exception:  # noqa: BLE001 - one bad event must not kill the loop
@@ -186,7 +189,7 @@ class TranslationTab(ctk.CTkFrame):
             corner_radius=theme.radius("md"),
             border_width=1,
             border_color=token_pair("border_strong"),
-            height=126,
+            height=164,
         )
         self.drop_zone.pack(fill="x")
         self.drop_zone.pack_propagate(False)
@@ -276,7 +279,7 @@ class TranslationTab(ctk.CTkFrame):
             anchor="w",
         )
         self.recent_title.pack(anchor="w", pady=(10, 4))
-        self.recent_buttons = ctk.CTkFrame(self.recent_frame, fg_color="transparent")
+        self.recent_buttons = ctk.CTkFrame(self.recent_frame, fg_color="transparent", height=1)
         self.recent_buttons.pack(fill="x")
         self.recent_frame.pack(fill="x", pady=(8, 0))
 
@@ -367,10 +370,14 @@ class TranslationTab(ctk.CTkFrame):
         if token != self._selected_token:
             return
         if error or document is None:
+            self._start_when_loaded = False
             self.clear_file()
             self._toast.show(t("toast_error"), error or t("trans_cannot_read_file"), "error")
             return
         self._show_selected(document)
+        if self._start_when_loaded:
+            self._start_when_loaded = False
+            self.start_translation()
 
     def _remember_recent(self, path: str) -> None:
         try:
@@ -427,7 +434,7 @@ class TranslationTab(ctk.CTkFrame):
         self.preset_var = ctk.StringVar(value=t("trans_preset_literary"))
         self.preset_combo = ctk.CTkComboBox(
             top,
-            values=list(PRESET_KEYS),
+            values=[t(key) for key in PRESET_KEYS],
             variable=self.preset_var,
             state="readonly",
             font=theme.ctk_font("body"),
@@ -481,16 +488,11 @@ class TranslationTab(ctk.CTkFrame):
         self._update_persona_count()
 
     def _apply_preset(self, value: str) -> None:
-        key = PRESET_KEYS.get(value)
+        key = next((text for name, text in PRESET_KEYS.items() if t(name) == value), None)
         if key:
             self.txt_persona.delete("0.0", "end")
             self.txt_persona.insert("0.0", t(key))
             self._update_persona_count()
-            self._show_selected_preset(False)
-
-    def _show_selected_preset(self, custom: bool) -> None:
-        if custom:
-            self.preset_var.set(t("trans_preset_custom"))
 
     def _reset_persona(self) -> None:
         self.preset_var.set(t("trans_preset_literary"))
@@ -505,6 +507,8 @@ class TranslationTab(ctk.CTkFrame):
         if isinstance(saved, str) and saved.strip():
             self.txt_persona.delete("0.0", "end")
             self.txt_persona.insert("0.0", saved)
+            self.preset_var.set(next((t(name) for name, text in PRESET_KEYS.items() if t(text) == saved),
+                                     t("trans_preset_custom")))
             self._update_persona_count()
 
     # ------------------------------------------------------------------
@@ -518,6 +522,12 @@ class TranslationTab(ctk.CTkFrame):
         )
         self.save_txt_var = ctk.BooleanVar(value=bool(self.config_manager.get("save_txt_copy")))
 
+        self.approve_first_var = ctk.BooleanVar(value=bool(self.config_manager.get("approve_first")))
+        self.export_epub_var = ctk.BooleanVar(value=bool(self.config_manager.get("export_epub")))
+        self._option_switch(card.body_frame, t("trans_approve_first"),
+                            self.approve_first_var, "approve_first")
+        self._option_switch(card.body_frame, t("trans_export_epub"),
+                            self.export_epub_var, "export_epub")
         self._option_switch(card.body_frame, t("trans_open_when_done"),
                             self.open_when_done_var, "open_when_done")
         self._option_switch(card.body_frame, t("trans_save_txt"),
@@ -779,6 +789,8 @@ class TranslationTab(ctk.CTkFrame):
                 cancelled_callback=self._on_cancelled,
                 log_callback=self._on_log,
                 persona=persona,
+                approve_first=bool(self.approve_first_var.get()),
+                review_callback=lambda stage, directory: self._post("review", stage, directory),
             )
             self._engine.start()
         except Exception as exc:  # noqa: BLE001 - construction must never crash the UI
@@ -909,6 +921,22 @@ class TranslationTab(ctk.CTkFrame):
             self._output_path = partial_path
             self.output_actions.pack(fill="x", pady=(10, 0))
         self._toast.show(t("toast_info"), t("trans_cancelled"), "info")
+
+    def _apply_review(self, stage: str, directory: str) -> None:
+        self._finish()
+        self.status_badge.set_state("needs_review", t("trans_waiting_title"))
+        self.run_card.set_title(t("trans_waiting_title"))
+        self.run_card.set_subtitle("")
+        self._set_status_text(t("trans_waiting_msg"))
+        self.winfo_toplevel().open_review(directory, stage)
+
+    def continue_with(self, path: str) -> None:
+        """Resume a book from the review page."""
+        if self._document is not None and os.path.normcase(self._selected_path) == os.path.normcase(path):
+            self.start_translation()
+        else:
+            self._start_when_loaded = True
+            self.select_file(path)
 
     def _set_idle_status(self, text: str) -> None:
         if self._running:

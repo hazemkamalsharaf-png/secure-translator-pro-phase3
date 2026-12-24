@@ -1,6 +1,6 @@
-# دليل المستخدم — Secure Translator Pro 2.1.2
+# دليل المستخدم — Secure Translator Pro 3.0.0
 
-# User Guide — Secure Translator Pro 2.1.2
+# User Guide — Secure Translator Pro 3.0.0
 
 هذا الدليل يشرح التطبيق خطوة بخطوة، من أول تشغيل حتى استئناف ترجمة انقطعت.
 This guide walks through the application step by step, from the first launch to resuming an
@@ -26,7 +26,7 @@ interrupted translation.
 3. لا تحتاج إلى أي معالج تهيئة: تُنشأ مجلّدات البيانات والسجلات والمخرجات تلقائياً.
 4. إن كانت هذه أول مرة، اذهب إلى **Settings** وأكمل إعداد المحرّك (القسم 4)، ثم اختر اللغتين (القسم 3).
 
-الإصدار الظاهر في الشريط الجانبي وأعلى النافذة وفي تبويب «حول» هو `2.1.2`.
+الإصدار الظاهر في الشريط الجانبي وأعلى النافذة وفي تبويب «حول» هو `3.0.0`.
 
 ### 3. اختيار المستند واللغتين
 
@@ -95,11 +95,13 @@ interrupted translation.
 
 نصيحة: اجعل الشخصية قصيرة وواضحة. الدور المحدَّد يعطي صوتاً أكثر اتساقاً في الكتاب كلّه من وصف طويل متشعّب.
 
-### 6. استخدام القاموس
+### 6. القاموس العام (House glossary)
+
+هذا قاموس الدار: ينطبق على كل الكتب. أما أسماء كل كتاب فتُحفظ معه في **Book review**، واعتمادك هناك له الأولوية.
 
 القاموس يثبّت ترجمة الأسماء والمصطلحات المتكرّرة. لا تُحقن إلا المصطلحات الموجودة فعلاً في القطعة الجاري ترجمتها، فلا يتحمّل النموذج قاموساً كاملاً في كل طلب.
 
-1. اذهب إلى تبويب **Glossary**.
+1. اذهب إلى تبويب **House glossary**.
 2. **Add term** ← اكتب المصطلح الأصلي وترجمته ← **Add**. (المصطلح الموجود مسبقاً يُحدَّث بعد تأكيد.)
 3. للبحث: اكتب في حقل البحث؛ النتائج تتحدّث تلقائياً.
 4. لكل صفّ زرّا **تعديل** (قلم) و**حذف** (سلّة). الحذف يطلب تأكيداً.
@@ -113,29 +115,27 @@ interrupted translation.
 
 1. اختر المستند واللغتين، وتأكّد من إعداد المحرّك.
 2. اضغط **Start translation** أو `Ctrl + Enter`.
-3. تبدأ المرحلة صفر: تحليل أسلوب المستند على عيّنة من بدايته ووسطه وآخره. ثم تُترجم القطع بالتتابع (مسودة ← مراجعة ← صياغة صوتية لكل قطعة).
+3. يقرأ التطبيق الكتاب كله أولًا، ثم يتوقف ويفتح **Book review** لتعتمد الأسماء ودليل الأسلوب.
+4. راجع الاسم والترجمة والجنس، ثم اضغط **Approve and continue**.
+5. يترجم فصلًا تجريبيًا ويتوقف مرة ثانية. صحّحه كما تحب: بقية الكتاب تتعلم من تصحيحاتك. ثم **Approve and continue**.
 
-**ما تراه أثناء التشغيل:**
+لتشغيل الكتاب دون توقف، أطفئ خيار الاعتماد في بطاقة **Options**.
 
-- شارة الحالة «Translating…» والنسبة المئوية.
-- رقم القطعة الحالية من الإجمالي، والزمن المنقضي، والوقت المتبقي التقديري.
-- رسالة الحالة أسفل الشريط (مثلاً «Chunk 3/12: critique & verification…»).
-- سجل النشاط يكتب كل خطوة، بما فيها إعادة المحاولة والتقسيم والاسترداد.
+**شاشة Book review:**
 
-**الإلغاء:**
+- **Names & style**: ملخص الكتاب ودليل الأسلوب والأسماء. عند تغيير اسم، يعرض التطبيق تعديله في النص المترجم.
+- **Text**: الأصل بجوار الترجمة. **Accept** يعتمد الفقرة ولا يغيّرها البرنامج بعدها، و**Translate again** يعيد ترجمتها مع ملاحظة منك، و**Use suggestion** يضع اقتراح المدقق في المحرر، ولا يُحفظ إلا عند الضغط على Accept.
+- **Flagged paragraphs**: الفقرات التي تستحق المراجعة في الكتاب كله.
+- **Export** يعيد إخراج الملفات بعد تعديلاتك، و**Quality report** يفتح تقرير الجودة.
+- **Start over** يضع العمل الحالي في مجلد باسم ينتهي بـ `_old` ويبدأ من جديد.
 
-1. اضغط **Cancel** أو `Esc`، وأكّد.
-2. يُكمل التطبيق الطلب الجاري ثم يتوقّف.
-3. تُحفظ القطع المكتملة في `<الاسم>_PARTIAL.docx`، وتبقى نقاط الاستئناف.
+وسوم `<i>` و`<b>` هي المائل والعريض، و`{{fn1}}` موضع الهامش. اتركها في مكانها.
 
-**الاستئناف:**
+**الإلغاء والاستئناف:** اضغط **Cancel** أو `Esc`. تُحفظ كل فقرة مكتملة، ويُكتب `<الاسم>_PARTIAL.docx`. للاستئناف شغّل الملف نفسه أو اضغط **Continue translation**.
 
-1. لا تحذف `<الاسم>_PARTIAL.docx` ولا `<الاسم>.progress.jsonl` من مجلّد الإخراج.
-2. شغّل **الملف نفسه** مرة أخرى مع **مجلّد الإخراج نفسه**.
-3. تُقرأ النقاط، ويُعاد استخدام القطع التي ما زالت بصمتها مطابقة، ويُستأنف من أول قطعة ناقصة. تظهر في السجل رسالة «Resuming: N/M chunk(s) already translated».
-4. إن كانت كل القطع محفوظة، تُكتب النتيجة النهائية مباشرة.
+**إن تعذرت ترجمة فقرة:** يتوقف التشغيل ويذكر رقمها. أعد التشغيل، أو اكتب ترجمتها في Book review ثم أكمل.
 
-**إن فشلت قطعة:** يتوقّف التشغيل برسالة تحدّد القطعة والسبب، ويُحفظ ما اكتمل. راجع سجل النشاط وملفات `*.debug.chunk*.txt` في مجلّد الإخراج، عالج السبب (غالباً حدّ الرموز أو رفض النموذج)، ثم أعد التشغيل للاستئناف.
+**الجودة:** من **Settings** ← **Quality and memory** يمكنك إيقاف التحرير الأدبي أو الفحص الأخير لتسريع العمل، وتغيير حجم المقطع، واختيار نموذج مختلف لكل مرحلة.
 
 ### 8. قراءة سجل النشاط
 
@@ -165,7 +165,8 @@ interrupted translation.
 | المستند المترجَم | `data\translated\<الاسم>_translated.docx` |
 | النسخة النصية (اختياري) | `data\translated\<الاسم>_translated.txt` |
 | المستند الجزئي عند الإلغاء أو الفشل | `data\translated\<الاسم>_PARTIAL.docx` |
-| نقاط الاستئناف | `data\translated\<الاسم>.progress.jsonl` |
+| الكتاب الإلكتروني | `data\translated\<الاسم>_translated.epub` |
+| مشروع الكتاب وتقرير الجودة | `data\translated\<الاسم>_<لغة>-<لغة>_project\` |
 | أرشيف الأصل | `data\archived\` |
 | الإعدادات | `data\config.json` |
 | القاموس | `data\glossary.db` |
@@ -185,7 +186,8 @@ interrupted translation.
 | `Cloud API key is missing` | لا مفتاح في إعدادات السحابة | أضف المفتاح أو بدّل إلى المحلي |
 | `Cloud translation needs the Gemini SDK` | حزمة Gemini غير مثبَّتة | `pip install google-generativeai` ثم أعد التشغيل |
 | `Model output was cut off` | تجاوز حدّ الرموز | ارفع **Max output tokens** أو سياق النموذج في LM Studio |
-| `Chunk N failed after 3 attempts` | فشل التحقّق أو رفض النموذج | راجع السجل وملفات `*.debug.chunk*`، ثم أعد التشغيل للاستئناف |
+| `Paragraph N could not be translated` | فشل التحقّق أو رفض النموذج | أعد التشغيل، أو اكتب ترجمتها في Book review ثم أكمل |
+| `model_access_denied` | المفتاح لا يملك صلاحية على هذا النموذج | اختر نموذجًا متاحًا لحسابك في Settings |
 | `Could not read the document` | ترميز غير مدعوم أو ملف تالف | أعد حفظ الملف بترميز UTF‑8 |
 | `The selected file no longer exists.` | نُقل الملف أو حُذف بعد اختياره | اختر الملف من جديد (أو من قائمة Recent) |
 | التطبيق لا يبدأ | ملف `config.json` تالف | التطبيق يتعافى تلقائياً غالباً؛ وإلا فاحذف الملف ليعود للإعدادات الافتراضية |
@@ -194,7 +196,7 @@ interrupted translation.
 
 | الاختصار | الوظيفة |
 |---|---|
-| `Ctrl + 1` … `Ctrl + 4` | الترجمة / القاموس / الإعدادات / حول |
+| `Ctrl + 1` … `Ctrl + 5` | الترجمة / مراجعة الكتاب / القاموس / الإعدادات / حول |
 | `Ctrl + O` | اختيار مستند |
 | `Ctrl + Enter` | بدء الترجمة |
 | `Esc` | إلغاء الترجمة أو إغلاق مربّع حوار |
@@ -232,7 +234,7 @@ the automatic validation will reject.
 4. On a fresh install, open **Settings**, configure the engine (section 4), pick the languages
    (section 3), then save.
 
-The version shown in the sidebar, the top bar and the About tab is `2.1.2`.
+The version shown in the sidebar, the top bar and the About tab is `3.0.0`.
 
 ### 3. Choosing a document and the languages
 
@@ -318,12 +320,14 @@ Each type keeps its own link, key and model when you switch, and both sets are s
 Keep it short. A clear role produces a more consistent voice across a whole book than a long,
 branching description.
 
-### 6. Using the glossary
+### 6. The house glossary
+
+These terms apply to every book. The names of one book are kept with it in **Book review**, and your decisions there take priority.
 
 The glossary locks the rendering of recurring names and terms. Only terms that actually occur in the
 current chunk are injected into the prompt, so the model is never handed the entire term base.
 
-1. Open the **Glossary** tab.
+1. Open the **House glossary** tab.
 2. **Add term** → type the source term and its translation → **Add**. An existing source term is
    updated after confirmation.
 3. To search, type in the search field; results refresh automatically.
@@ -340,33 +344,35 @@ current chunk are injected into the prompt, so the model is never handed the ent
 
 1. Pick the document and the languages, and make sure the engine is configured.
 2. Press **Start translation** or `Ctrl + Enter`.
-3. Stage 0 analyses the document style on samples from its beginning, middle and late part, then the
-   chunks are translated in order (draft → critique → voice polish for each chunk).
+3. The app reads the whole book first, then pauses and opens **Book review** so you can approve the
+   names and the style guide.
+4. Check each name, its translation and gender, then press **Approve and continue**.
+5. It translates a sample chapter and pauses again. Correct it the way you like: the rest of the book
+   learns from your corrections. Then press **Approve and continue**.
 
-**What you see while it runs:**
+To run without pauses, turn the approval option off in the **Options** card.
 
-- The status badge "Translating…" and the percentage.
-- The current chunk out of the total, elapsed time and the estimated remaining time.
-- The status line under the bar (for example "Chunk 3/12: critique & verification…").
-- The activity log, including retries, splitting and recovery messages.
+**The Book review page:**
 
-**Cancelling:**
+- **Names & style**: synopsis, style guide and names. When you change a name, the app offers to update
+  the text that is already translated.
+- **Text**: source beside translation. **Accept** approves a paragraph, and the app never changes it
+  again; **Translate again** produces a new version with your note; **Use suggestion** puts the checker's
+  correction in the editor; it is kept once you press Accept.
+- **Flagged paragraphs**: everything in the book that is worth a look.
+- **Export** writes the files again after your edits; **Quality report** opens the report.
+- **Start over** sets the current work aside in a folder ending in `_old` and begins again.
 
-1. Press **Cancel** or `Esc`, then confirm.
-2. The current request finishes, then the run stops.
-3. Finished chunks are written to `<name>_PARTIAL.docx`, and the checkpoint is kept.
+`<i>` and `<b>` mark italic and bold text, and `{{fn1}}` marks a note. Leave them in place.
 
-**Resuming:**
+**Cancelling and resuming:** press **Cancel** or `Esc`. Every finished paragraph is kept and
+`<name>_PARTIAL.docx` is written. To resume, run the same file or press **Continue translation**.
 
-1. Do not delete `<name>_PARTIAL.docx` or `<name>.progress.jsonl` from the output folder.
-2. Run the **same file** again with the **same output folder**.
-3. The checkpoint is read, chunks whose hash still matches are reused, and translation continues at
-   the first missing chunk. The log shows "Resuming: N/M chunk(s) already translated".
-4. If every chunk was already saved, the final document is written immediately.
+**If a paragraph cannot be translated:** the run stops and names it. Run again, or type its
+translation in Book review and continue.
 
-**If a chunk fails:** the run stops with a message naming the chunk and the reason, and finished
-work is kept. Read the activity log and the `*.debug.chunk*.txt` files in the output folder, fix the
-cause (usually a token limit or a model refusal), then run again to resume.
+**Quality:** in **Settings** → **Quality and memory** you can turn off the literary edit or the final
+check for speed, change the passage size and choose a different model for each stage.
 
 ### 8. Reading the activity log
 
@@ -397,7 +403,8 @@ cause (usually a token limit or a model refusal), then run again to resume.
 | Translated document | `data\translated\<name>_translated.docx` |
 | Plain-text copy (optional) | `data\translated\<name>_translated.txt` |
 | Partial document on cancel/failure | `data\translated\<name>_PARTIAL.docx` |
-| Resume checkpoint | `data\translated\<name>.progress.jsonl` |
+| E-book | `data\translated\<name>_translated.epub` |
+| Book project and quality report | `data\translated\<name>_<source>-<target>_project\` |
 | Archived source | `data\archived\` |
 | Settings | `data\config.json` |
 | Glossary | `data\glossary.db` |
@@ -420,7 +427,8 @@ appear.
 | `Cloud API key is missing` | No key in the cloud settings | Add the key, or switch to the local engine |
 | `Cloud translation needs the Gemini SDK` | The Gemini package is not installed | `pip install google-generativeai`, then restart |
 | `Model output was cut off` | Token limit reached | Raise **Max output tokens** or the model context in LM Studio |
-| `Chunk N failed after 3 attempts` | Validation failed or the model refused | Read the log and the `*.debug.chunk*` files, then run again to resume |
+| `Paragraph N could not be translated` | Validation failed or the model refused | Run again, or type its translation in Book review and continue |
+| `model_access_denied` | The key has no access to that model | Choose a model your account can use in Settings |
 | `Could not read the document` | Unsupported encoding or damaged file | Re-save the file as UTF-8 |
 | `The selected file no longer exists.` | The file moved or was deleted after selection | Pick it again (or use the Recent list) |
 | The app will not start | A corrupt `config.json` | The app usually repairs it; otherwise delete the file to fall back to defaults |
@@ -429,7 +437,7 @@ appear.
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl + 1` … `Ctrl + 4` | Translation / Glossary / Settings / About |
+| `Ctrl + 1` … `Ctrl + 5` | Translation / Book review / House glossary / Settings / About |
 | `Ctrl + O` | Choose a document |
 | `Ctrl + Enter` | Start the translation |
 | `Esc` | Cancel the run or close a dialog |

@@ -20,6 +20,7 @@ class Sidebar(ctk.CTkFrame):
 
     WORKSPACE_ITEMS = [
         ("translation", "translate", "tab_translation"),
+        ("review", "book", "tab_review"),
         ("glossary", "glossary", "tab_glossary"),
     ]
     SYSTEM_ITEMS = [

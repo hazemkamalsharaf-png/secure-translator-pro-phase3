@@ -1,4 +1,4 @@
-# Architecture — Secure Translator Pro 2.1.2
+# Architecture — Secure Translator Pro 3.0.0
 
 This document describes how the application is put together today, as implemented in the repository.
 It is meant for contributors who need to change behaviour without breaking the translation pipeline or
@@ -114,126 +114,89 @@ config.json ──load()──► deep merge over DEFAULT_CONFIG ──validate(
 
 ## 4. Translation pipeline
 
-`TranslationEngine` is a `daemon` `threading.Thread`. Its constructor takes the input path, output and
-archive folders, the config manager, five callbacks (`progress`, `error`, `completion`, `cancelled`,
-`log`) and the persona. `run()` does the work; `stop()` sets an event checked between model calls.
+`TranslationEngine` is a daemon thread. `run()` reads the document, opens the book project and runs
+`_produce()`; `stop()` sets an event checked between model calls. All state lives in the project, so
+every stage can be interrupted and resumed.
 
-### 4.1 Read and chunk
-
-`core/document.py:read_document()` returns a `Document` with text, encoding and a metadata dict
-(words, characters, paragraphs, extension). TXT decoding order is UTF-16 when a BOM is present, then
-UTF-8 with BOM, UTF-8, CP1256 and Latin-1; DOCX is read via python-docx by walking the body children
-so paragraphs and tables keep their document order.
-
-`_split_into_word_chunks()` targets **400 words** per chunk. It normalises line endings, splits on
-blank lines, packs whole paragraphs while they fit, and splits an oversized paragraph at the nearest
-sentence terminator (`. ! ? ؟ ؛ …`) going backwards. `_split_in_half()` first tries a paragraph
-boundary and falls back to a sentence split; chunks under 40 words are not split further.
-
-### 4.2 Per-run setup
-
-1. Open the glossary (`GlossaryManager(database_path())`) and load all terms once.
-2. Create the output and archive folders if needed.
-3. Compute `output_path` as `<name>_translated.docx`, made unique with ` (2)`, ` (3)`… if it exists;
-   `partial_path` as `<name>_PARTIAL.docx`; `progress_path` as `<name>.progress.jsonl`. All three
-   live in the output folder.
-4. `load_progress()` reads the checkpoint and counts chunks whose stored hash still matches the
-   current text.
-5. Start the `AgentOrchestrator` with the same stop event.
-6. Resolve `is_rtl = target_lang == "ar"`.
-
-### 4.3 Stage 0 — style profiler, once per document
-
-`build_style_sample()` takes up to 6000 characters from the start, 45 % and 80 % positions, snapped
-to line breaks, and joins them with `[…]`. `run_style_profiler_agent()` returns a five-point English
-blueprint prefixed with `DOCUMENT STYLE & VOICE BLUEPRINT:`. The blueprint is cached in the
-checkpoint under index `-1`, keyed by the sample hash, and reused on resume. Profiling is optional:
-any exception logs "Style profiler skipped" and the run continues with the persona only. The
-blueprint is injected into all three translation agents through `tone_info["instruction"]`.
-
-### 4.4 Per-chunk translation
-
-For each chunk, in order:
-
-1. **Resume check** — if the checkpoint has this index with `validated: true` and a matching hash,
-   append the stored text and skip.
-2. **Glossary filtering** — `_filter_glossary_for_chunk()` keeps only terms whose source string
-   occurs (case-insensitively) in the chunk, then formats them with
-   `GlossaryManager.format_for_prompt()`.
-3. **Three attempts** (`_MAX_ATTEMPTS = 3`). Attempt *n* adds `0.15 * n` to the agents' temperature
-   through `AgentOrchestrator.temperature_offset`, so a retry is not an identical request.
-   - `run_drafting_agent(chunk, prev_context, glossary_rules, tone_info, persona)`
-   - `run_critic_agent(draft, source_text=chunk, …)` — source-aware, minimal edits
-   - `run_cultural_expert_agent(criticized, source_text=chunk, …)` — voice and idiom only
-4. **Exceptions** — `OutputTruncatedError` dumps the partial text to
-   `<name>.debug.chunk<label>.attempt<n>.txt` and retries; `RuntimeError` (server refusal, bad JSON,
-   connection failure) also retries and keeps the reason.
-5. **Validation** — `validate_chunk()` (below). A valid result is written to the checkpoint with
-   `append_progress()` and the last two sentences become the next chunk's context.
-6. **Staged recovery** — if the final text fails validation, the critic result and then the draft
-   result are validated in turn. The first valid one is accepted, so one bad polish pass does not
-   cost a whole chunk.
-7. **Split fallback** — after all attempts fail, if `depth < 3`, the chunk is split in half and each
-   half is translated recursively (labels like `3.1`, `3.2`), carrying context between halves.
-
-If a chunk still fails, the run stops rather than silently skipping text: finished chunks are written
-to the partial document, the checkpoint is kept, and `error_callback` receives a message naming the
-chunk and the reason.
-
-### 4.5 Validation rules
-
-`core/text_utils.py:validate_chunk(source, translated, src_lang, tgt_lang)` returns `(ok, reason)`:
-
-- Rejects empty output and any leaked `<think>` / `<translation>` tags.
-- Word-ratio window: `ar→en` 0.85–2.4, `en→ar` 0.40–1.3, otherwise 0.60–1.8. Too short means
-  omissions; too long means additions or commentary.
-- Arabic letter share: when the target is Arabic, at least 30 % of letters must be Arabic; when the
-  target is not Arabic, at most 10 % Arabic letters may remain.
-- Rejects a refusal or commentary preamble ("I can't…", "Here is the translation…", "عذراً…",
-  "إليك الترجمة…") at the start of the output, unless the source itself starts with dialogue
-  punctuation.
-
-Output cleaning happens first: `strip_thinking()` removes ` thinking…</think>` blocks, `extract_translation()`
-takes the longest `<translation>…</translation>` block, and `strip_markdown()` converts markdown to
-plain prose for Word, turning a line of three or more `* - _ = ~ #` characters into a centred
-`* * *` scene break.
-
-### 4.6 Word output
-
-`_write_docx()` creates a python-docx document, sets the `Normal` style to IBM Plex Sans Arabic (RTL
-target) or Calibri at 12 pt, writes one paragraph per non-empty source line, centres `* * *`, and for
-RTL applies right alignment plus a `w:bidi` element to every paragraph. Document properties get a
-title and the comment "Translated with Secure Translator Pro". `_write_txt()` writes the plain-text
-copy when `save_txt_copy` is on.
-
-On success the engine deletes the partial document and debug files, moves the source into the archive
-folder (adding a timestamp on a name clash), removes the checkpoint, reports progress as complete and
-calls `completion_callback(output_path)`.
-
-### 4.7 Checkpoint format
-
-`<name>.progress.jsonl`, one JSON object per line:
-
-```json
-{"idx": 3, "hash": "6f1c2ab9d0e4", "text": "…", "validated": true}
+```
+read_document ─► BookProject.open_for ─► analyse every section ─► check names ─► synopsis + style guide
+   ─► [pause: names] ─► per section: translate + revise passages ─► literary edit ─► final check
+   ─► [pause: sample] ─► next section … ─► Word / EPUB / TXT + quality report
 ```
 
-`idx` is the zero-based chunk index, or `-1` for the style blueprint. `hash` is the first 12 hex
-characters of the SHA-1 of the source chunk (`chunk_hash`). `load_progress()` ignores blank and
-corrupt lines, so a truncated write cannot break a resume. The file is deleted after a successful
-run; it survives cancellation and failure.
+### 4.1 Structure (`core/document.py`, `core/book.py`)
+
+- `Document.blocks` holds `Block`s in reading order: heading, paragraph, table row, footnote, image or
+  scene break. Italic and bold are inline `<i>`/`<b>` tags; a note reference is `{{fnN}}`.
+- `build_units()` turns blocks into `Unit`s (a paragraph, or part of one longer than 350 words) and
+  groups them into sections: a chapter, or a slice of a long chapter. Text files get headings from
+  `looks_like_heading()`; text wrapped at a fixed width is joined first.
+- `build_chunks()` groups consecutive units of one section and prefers to stop at a scene break.
+- `mark()` numbers paragraphs as `[[1]]`, and `parse_marked()` requires every number back exactly
+  once. This is what detects dropped or merged paragraphs and keeps the source aligned.
+
+Sizes (`engine._SIZES`, in words): cloud 3000 per section, 900 per passage, 1800 per edit, 400 of
+previous text; local 1500 / 450 / 900 / 250. `chunk_words` and `context_words` override two of them.
+
+### 4.2 Project (`core/project.py`)
+
+One SQLite file per book **and language pair**: `<output>/<name>_<src>-<tgt>_project/project.db`.
+`open_for()` reuses a project only if it shares at least half of its paragraphs with the document.
+`sync()` carries finished paragraphs over by content hash when the source was edited. A unit with
+status `edited` belongs to the human editor and `save_units()` never overwrites it.
+
+### 4.3 Memory (`core/memory.py`)
+
+`BookMemory.packet(units)` builds what a request sees:
+
+- `book`: style guide and synopsis. Identical for the whole run, so providers can cache it.
+- `passage`: the story so far, this chapter's summary, other people present in the chapter, the
+  editor's last corrections, the previous source and translation, and a preview of what follows.
+- `terms`: names and terms that occur in the passage. Precedence: editor-approved, then house
+  glossary, then analysis and learned names.
+
+Term matching is whole-word and knows Arabic prefixes, suffixes and vowel marks. Names take no
+suffixes, so علي does not match عليه.
+
+Because these terms are binding, `_audit_terms()` first checks each unapproved one against quotations
+from the whole book, since one chapter is often not enough to read an ambiguous word. It can correct
+entries and remove ordinary words, but never removes a person or place, or touches approved entries.
+
+### 4.4 Translation and revision (`PassageTranslator`)
+
+Draft and revision get the same packet. Output is aligned, inline marks are repaired, and
+`validate_chunk()` checks length ratio and script. After three attempts the passage is split in two,
+down to one paragraph. A single paragraph that fails only on length is kept and flagged. New names
+reported by the reviser are stored only if they occur in both texts. `TransportError` (offline, bad
+key, exhausted rate limit) stops the run at once, because retrying the text cannot help.
+
+### 4.5 Editing, checking and report (`core/qa.py`)
+
+The literary editor sees neither the source nor the chapter summary, which a small model may return in
+place of the edited text. `edit_is_safe()` rejects a changed paragraph when its
+length, numbers or names moved. The final checker compares with the source and returns JSON issues.
+A valid fix is stored as `suggestion` and never applied: a checker can misread a correct sentence.
+`write_report()` adds book-wide term consistency and duplicate checks. Both optional stages retry once
+and then give way, since the translation is already stored.
+
+### 4.6 Output (`core/export.py`)
+
+Word (6×9 inches, real heading styles, page numbers), EPUB 3 and TXT are built from the project.
+Footnotes become numbered notes at the end of the chapter. Arabic paragraphs are justified: with
+`w:bidi`, Word swaps left and right, so "right" would push them to the left edge.
 
 ## 5. Agents and model transport
 
-`core/agents.py` exposes `AgentOrchestrator`, `LANG_NAMES` and `OutputTruncatedError`.
+`core/agents.py` exposes `AgentOrchestrator`, `LANG_NAMES`, `OutputTruncatedError`, `BlockedError` and
+`TransportError`. `stage_models` in the config can name a different model for each stage. HTTP 429 from
+an OpenAI-compatible service is waited out (`Retry-After`, else 5–60 s, up to 8 times).
 
 - **Language guidance** — three prompt preambles: Arabic→English, English→Arabic, and a generic one
   for any other pair. They cover register, syntax, ambiguous readings, names, forms of address,
   dialogue punctuation and idiom handling.
-- **Prompt shape** — every agent sends a system prompt built from: the persona, the style blueprint,
-  the pair guidance, the task protocol, the filtered glossary and a fixed output contract
-  (`<translation>` tags, plain text only, no markdown). The user prompt carries the previous
-  translation for continuity (drafting), or the source plus current translation (critic and polish).
+- **Prompt shape** — the system prompt holds the role, the persona, the pair guidance, the style guide,
+  the synopsis, the task rules and the output contract. The user prompt holds the passage context, the
+  mandatory terms and the numbered text.
 - **Local transport** — `requests.Session` with keep-alive. The URL is normalised so a base URL
   without `/chat/completions` still works. Payload: `model`, `messages`, `temperature` (capped at
   1.0 after the retry offset), `top_p: 0.9`, `stream: False`, and `max_tokens` when configured.
@@ -260,7 +223,7 @@ run; it survives cancellation and failure.
 area (column 1) holding a 72 px top bar (page title and subtitle, an `F1` button and a version pill),
 a 1 px divider, and the body where every tab is gridded and shown/hidden with `grid_remove()`.
 
-- **Sidebar** — brand block, Workspace group (Translation, Glossary), System group (Settings, About),
+- **Sidebar** — brand block, Workspace group (Translation, Book review, House glossary), System group (Settings, About),
   spacer, footer with the theme switch, version and a GitHub button. `NavItem` handles hover, an
   accent bar and bold label when active; `set_active()` highlights without firing navigation.
 - **Theme** — `ThemeManager` is a singleton holding the active mode, a scale and caches for fonts and
@@ -268,6 +231,9 @@ a 1 px divider, and the body where every tab is gridded and shown/hidden with `g
   automatically, so a mode switch needs no per-widget restyling.
 - **Translation tab** — stat strip, then two columns (3:2) that stack into one column below 980 px.
   Left: document card, persona card, options card. Right: run card, activity card.
+- **Book review tab** — project selector and actions; a names page (synopsis, style guide, terms) and a
+  text page (source beside translation, six paragraphs per page). Re-translation runs on a worker thread
+  and reports through a queue; its result is stored only when the editor accepts it.
 - **Glossary tab** — toolbar (search, import, export, add) and a card containing a header row, a
   scrollable row list and a footer count. Rows are rebuilt on every refresh; search is debounced by
   160 ms.
@@ -306,6 +272,7 @@ cancelled_callback │                                     ├─ "progress"  �
 log_callback ──────┘                                     ├─ "log"       → _append_log
                                                           ├─ "error"     → _apply_error
                                                           ├─ "complete"  → _apply_complete
+                                                          ├─ "review"    → _apply_review
                                                           └─ "cancelled" → _apply_cancelled
 ```
 
@@ -332,6 +299,9 @@ threads and poll a result field with `after(...)`.
 | `output_dir`, `archive_dir` | string path | `""` (falls back to `paths.output_dir()` / `archive_dir()`) |
 | `open_when_done`, `save_txt_copy` | bool | `false` |
 | `translator_persona` | string | `""` |
+| `approve_first`, `export_epub`, `literary_edit`, `final_check` | bool | `true` |
+| `chunk_words`, `context_words` | int, 0 = automatic | `0` |
+| `stage_models` | object: `analysis`, `draft`, `review`, `edit`, `check` | all empty |
 | `recent_files` | list of up to 8 strings | `[]` |
 | `window_geometry` | Tk geometry string | `""` |
 | `local_settings` | object | URL, empty API key, `local-model`, 300 s, 2 retries, 12000 tokens |
@@ -359,10 +329,9 @@ case-insensitive equality match. `backup()` copies the database with SQLite's on
 | File | Written by | Notes |
 |---|---|---|
 | `logs\app.log` | `AppLogger` | rotating handler, 5 MB × 3, UTF-8, console only when not frozen |
-| `<name>.progress.jsonl` | `text_utils.append_progress` | checkpoint, deleted on success |
-| `<name>_translated.docx` | `engine._write_docx` | unique name if it already exists |
-| `<name>_PARTIAL.docx` | `engine._write_docx` | only after cancel/failure with ≥ 1 chunk |
-| `*.debug.chunk*.txt` | `engine._dump_debug` | only for failed attempts, removed on success |
+| `<name>_<src>-<tgt>_project\` | `core.project`, `core.qa` | `project.db` and `quality_report.html`; kept after the run |
+| `<name>_translated.docx` / `.epub` / `.txt` | `core.export` | unique name if it already exists |
+| `<name>_PARTIAL.docx` | `core.export` | written when a run is cancelled |
 | `data\assets\app.ico` | `generate_icons.py` | window icon; `app.png` is the same artwork |
 
 ## 8. Build and release pipeline
@@ -371,12 +340,12 @@ case-insensitive equality match. `backup()` copies the database with SQLite's on
 build_app.py ──► PyInstaller (--onedir --windowed, excludes torch & co.) ──► dist/SecureTranslatorPro/
       │                                                                             │
       └─ cleans build/, dist/ and the generated .spec                                ▼
-build_release.py ──► build_app.py ──► ISCC installer.iss ──► output/SecureTranslatorPro_2.1.2_Setup.exe
+build_release.py ──► build_app.py ──► ISCC installer.iss ──► output/SecureTranslatorPro_3.0.0_Setup.exe
                           │                    │
                           └─ verifies the exe   └─ Inno Setup: {autopf}\SecureTranslatorPro,
                                                   admin, x64, lzma2, English + Arabic
-                          └─ portable ZIP ──► output/SecureTranslatorPro_2.1.2_portable.zip
-                          └─ --github ──► gh release create/upload (tag v2.1.2)
+                          └─ portable ZIP ──► output/SecureTranslatorPro_3.0.0_portable.zip
+                          └─ --github ──► gh release create/upload (tag v3.0.0)
 ```
 
 - `build_app.py` builds the PyInstaller command line instead of shipping a spec: `--onedir`,
@@ -399,6 +368,10 @@ build_release.py ──► build_app.py ──► ISCC installer.iss ──► o
 These are known, and worth knowing before changing related code:
 
 - **No drag-and-drop.** The document panel opens a file dialog; there is no DnD dependency.
+- **A wrong name in the memory is repeated through the book.** The terminology check and the editor's
+  approval exist for this. The check never drops a person or place, nor gives two names the same word.
+- **Automatic checks depend on the model.** A small model misses errors and reports false ones, so the
+  final checker only suggests.
 - **Validation tuning is Arabic↔English.** Other language pairs use the default word-ratio window and
   the generic prompt guidance.
 - **Glossary backups are API-only.** `GlossaryManager.backup()` has no button in the UI yet.
@@ -406,5 +379,5 @@ These are known, and worth knowing before changing related code:
   does not repeat the check.
 - **Cloud mode needs the optional Gemini SDK only for the Gemini provider.** It is imported lazily,
   so a local-only installation runs without it; OpenAI-compatible providers use plain `requests`.
-- **Version strings** are centralised in `version.py`; `installer.iss` keeps a `2.1.2` fallback for
+- **Version strings** are centralised in `version.py`; `installer.iss` keeps a `3.0.0` fallback for
   manual `ISCC` runs and `build_release.py` passes `/DMyAppVersion=…`.

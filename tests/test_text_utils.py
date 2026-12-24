@@ -1,21 +1,16 @@
-"""Tests for text cleaning, validation and checkpoint helpers."""
+"""Tests for text cleaning, and output validation."""
 
 from __future__ import annotations
 
-import json
 import os
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from core.text_utils import (
-    append_progress,
     build_style_sample,
-    chunk_hash,
     extract_translation,
-    load_progress,
     strip_markdown,
     strip_thinking,
     validate_chunk,
@@ -106,38 +101,6 @@ class TestValidation(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertIn("tags", reason)
-
-
-class TestProgress(unittest.TestCase):
-    def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.path = os.path.join(self.temp_dir.name, "nested", "book.progress.jsonl")
-
-    def tearDown(self):
-        self.temp_dir.cleanup()
-
-    def test_roundtrip_and_hash(self):
-        self.assertEqual(chunk_hash("abc"), chunk_hash("abc"))
-        self.assertNotEqual(chunk_hash("abc"), chunk_hash("abcd"))
-        append_progress(self.path, 0, "chunk zero", "translated", True)
-        append_progress(self.path, 1, "chunk one", "translated too", True)
-        done = load_progress(self.path)
-        self.assertEqual(set(done), {0, 1})
-        self.assertEqual(done[0]["text"], "translated")
-        self.assertTrue(done[1]["validated"])
-
-    def test_corrupt_lines_are_ignored(self):
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        with open(self.path, "w", encoding="utf-8") as handle:
-            handle.write("not json\n")
-            handle.write(json.dumps({"idx": 3, "text": "ok", "validated": True}) + "\n")
-            handle.write('{"idx": "bad"}\n')
-            handle.write("\n")
-        done = load_progress(self.path)
-        self.assertEqual(set(done), {3})
-
-    def test_missing_file(self):
-        self.assertEqual(load_progress(self.path), {})
 
 
 if __name__ == "__main__":

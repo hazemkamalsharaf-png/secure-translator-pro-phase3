@@ -54,10 +54,10 @@ class TestMainWindowSmoke(unittest.TestCase):
         self.assertEqual(self.app.current_tab, "translation")
         self.assertEqual(
             set(self.app.sidebar.nav_items),
-            {"translation", "glossary", "settings", "about"},
+            {"translation", "review", "glossary", "settings", "about"},
         )
 
-        for name in ("glossary", "settings", "about", "translation"):
+        for name in ("review", "glossary", "settings", "about", "translation"):
             self.app.select_tab(name)
             self.app.update()
             self.assertEqual(self.app.current_tab, name)
@@ -127,6 +127,20 @@ class TestMainWindowSmoke(unittest.TestCase):
         self.app.update()
         self.assertEqual(str(settings_tab.cloud_url_entry.cget("state")), "disabled")
 
+        # Quality options are saved with the rest of the settings.
+        settings_tab.chunk_words_var.set("700")
+        settings_tab.stage_model_vars["edit"].set("editor-model")
+        settings_tab.save()
+        self.assertEqual(settings_tab.config_manager.get("chunk_words"), 700)
+        self.assertEqual(settings_tab.config_manager.get("stage_models")["edit"], "editor-model")
+
+        # Persona presets show readable names and Reset really resets.
+        translation = self.app.tabs["translation"]
+        self.assertIn("Literary", translation.preset_combo.cget("values"))
+        translation.txt_persona.delete("0.0", "end")
+        translation._reset_persona()
+        self.assertIn("literary translator", translation.txt_persona.get("0.0", "end"))
+
         # Toast overlay shows and clears without leaking windows.
         toast = self.app.tabs["translation"]._toast
         toast.show("Test", "A short message", "success", duration=500)
@@ -135,6 +149,71 @@ class TestMainWindowSmoke(unittest.TestCase):
         toast.clear()
         self.app.update()
         self.assertEqual(toast._toasts, [])
+
+    def test_book_from_analysis_to_export(self):
+        """Approve names → approve the sample → correct a paragraph → export."""
+        import time
+
+        import core.engine as engine_module
+        from core.project import BookProject
+        from tests.fakes import FakeAgent
+
+        root = self.temp_dir.name
+        out, source = os.path.join(root, "out"), os.path.join(root, "novel.txt")
+        with open(source, "w", encoding="utf-8") as handle:
+            for chapter in range(3):
+                handle.write(f"Chapter {chapter + 1}\n\n")
+                handle.write("\n\n".join(["Omar walked a long way home and thought about the road. " * 6] * 7) + "\n\n")
+        self.config.update(output_dir=out, archive_dir=os.path.join(root, "arc"), source_lang="en", target_lang="ar",
+                           engine_mode="local", approve_first=True)
+        FakeAgent.reset()
+        original = engine_module.AgentOrchestrator, engine_module.database_path
+        engine_module.AgentOrchestrator = FakeAgent
+        engine_module.database_path = lambda: os.path.join(root, "glossary.db")
+        translation, review = self.app.tabs["translation"], self.app.tabs["review"]
+        translation.approve_first_var.set(True)
+
+        def wait(condition):
+            deadline = time.monotonic() + 30
+            while not condition():
+                self.assertLess(time.monotonic(), deadline, "timed out")
+                self.app.update()
+                time.sleep(0.01)
+
+        try:
+            self.app.select_tab("translation")
+            translation.continue_with(source)
+            wait(lambda: self.app.current_tab == "review")
+            self.assertEqual(review.project.get("waiting"), "memory")
+            review._term_rows[0]["target"].set("عمرو")
+            review.approve_and_continue()
+            wait(lambda: self.app.current_tab == "review")
+            self.assertEqual(review.project.get("waiting"), "sample")
+            self.assertEqual(review.project.terms()[0]["target"], "عمرو")
+
+            idx = list(review._unit_rows)[1]
+            review._set_text(idx, "تصحيح المحرر لهذه الفقرة")
+            review.approve_and_continue()
+            wait(lambda: translation._output_path)
+            project = BookProject(BookProject.list_projects(out)[0])
+            self.assertEqual(project.unit(idx).text, "تصحيح المحرر لهذه الفقرة")
+            self.assertTrue(project.get("complete"))
+            last = [p for agent, p, _t in FakeAgent.calls if agent == "draft"][-1]
+            self.assertIn("تصحيح المحرر", last.passage)
+
+            self.app.select_tab("review")
+            review.flagged_var.set(True)
+            review._reset_units()
+            review.flagged_var.set(False)
+            review._show_page("Text")
+            review._reset_units()
+            review.export()
+            self.app.update()
+            names = os.listdir(out)
+            self.assertIn("novel_translated.epub", names)
+            self.assertIn("novel_translated (2).docx", names)
+        finally:
+            engine_module.AgentOrchestrator, engine_module.database_path = original
 
 
 if __name__ == "__main__":

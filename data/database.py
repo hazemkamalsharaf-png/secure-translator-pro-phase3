@@ -181,7 +181,8 @@ class GlossaryManager:
         lines = ["Glossary constraints (use these renderings exactly):"]
         for term in terms:
             if isinstance(term, dict):
-                lines.append(f"- {term['source']} -> {term['target']}")
+                notes = (term.get("notes") or "").strip()
+                lines.append(f"- {term['source']} -> {term['target']}" + (f" ({notes})" if notes else ""))
             else:
                 lines.append(f"- {term[0]} -> {term[1]}")
         return "\n".join(lines)

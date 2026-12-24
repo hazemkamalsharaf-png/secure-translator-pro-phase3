@@ -112,5 +112,49 @@ class TestCloudOpenAI(unittest.TestCase):
         self.assertTrue(called.get("gemini"))
 
 
+class TestRateLimitAndPrompts(TestCloudOpenAI):
+    def _reply(self, content):
+        return FakeResponse(200, {"choices": [{"message": {"content": content}}]})
+
+    def test_rate_limit_waits_and_retries(self):
+        replies = [FakeResponse(429, {"error": "slow down"}), FakeResponse(429, {}), self._reply("ok")]
+        session = FakeSession(None)
+        session.post = lambda *args, **kwargs: replies.pop(0)
+        waits = []
+        self.orchestrator.session = session
+        self.orchestrator._wait = waits.append
+        self.assertEqual(self.orchestrator._call_llm("s", "u"), "ok")
+        self.assertEqual(waits, [5.0, 10.0])
+
+    def test_stage_model_override(self):
+        self.config.update(stage_models={"draft": "strong-model"})
+        session = FakeSession(self._reply("<translation>[[1]] x</translation>"))
+        self.orchestrator.session = session
+        self.orchestrator.run_drafting_agent("[[1]] a", persona="PERSONA")
+        self.orchestrator.run_literary_edit_agent("[[1]] a", persona="PERSONA")
+        self.assertEqual([c["json"]["model"] for c in session.calls], ["strong-model", "custom-model"])
+        self.assertTrue(all("PERSONA" in c["json"]["messages"][0]["content"] for c in session.calls))
+
+    def test_brief_survives_a_misspelled_closing_tag(self):
+        self.orchestrator.session = FakeSession(self._reply("<synopsis>S.</synified>\n\n<style>- plain</style>"))
+        self.assertEqual(self.orchestrator.run_brief_agent("x", "y"), ("S.", "- plain"))
+
+    def test_review_returns_new_terms(self):
+        self.orchestrator.session = FakeSession(self._reply(
+            "<translation>[[1]] سلمى</translation><new_terms>\n- Salma => سلمى\n</new_terms>"))
+        text, terms = self.orchestrator.run_review_agent("[[1]] Salma", "[[1]] x", persona="PERSONA")
+        self.assertEqual((text, terms), ("[[1]] سلمى", [("Salma", "سلمى")]))
+
+    def test_analysis_and_check_read_json(self):
+        self.orchestrator.session = FakeSession(self._reply(
+            'Sure!\n```json\n{"summary": "S", "characters": [{"source": "A", "target": "B"}, 3],}\n```'))
+        self.assertEqual(self.orchestrator.run_analysis_agent("text")["characters"], [{"source": "A", "target": "B"}])
+        self.orchestrator.session = FakeSession(self._reply('{"issues": [{"p": 1, "note": "n"}]}'))
+        self.assertEqual(len(self.orchestrator.run_check_agent("a", "b")), 1)
+        self.orchestrator.session = FakeSession(self._reply("no json"))
+        with self.assertRaises(ValueError):
+            self.orchestrator.run_analysis_agent("text")
+
+
 if __name__ == "__main__":
     unittest.main()

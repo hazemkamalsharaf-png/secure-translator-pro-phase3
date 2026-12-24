@@ -4,11 +4,9 @@ Text helpers for Secure Translator Pro.
 - extract_translation / strip_thinking / strip_markdown : clean raw LLM output
 - build_style_sample                                   : multi-point sample for the style profiler
 - validate_chunk                                       : direction-aware output validation
-- load_progress / append_progress / chunk_hash         : checkpoint + resume support
+- parse_json_object                                    : tolerant JSON reader for analysis agents
 """
-import hashlib
 import json
-import os
 import re
 
 # ── Output cleaning ─────────────────────────────────────────────────────────
@@ -112,8 +110,29 @@ def _arabic_share(text):
     return sum(1 for c in letters if "\u0600" <= c <= "\u06FF") / len(letters)
 
 
-def validate_chunk(source, translated, src_lang="en", tgt_lang="ar"):
-    """Return (is_valid, reason)."""
+def parse_json_object(raw):
+    """Read the JSON object in a model reply (tolerates fences, prose and trailing commas)."""
+    text = strip_thinking(raw)
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end <= start:
+        raise ValueError("The model did not return a JSON object")
+    body = text[start:end + 1]
+    for candidate in (body, re.sub(r",\s*([}\]])", r"\1", body)):
+        try:
+            data = json.loads(candidate, strict=False)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    raise ValueError("The model returned invalid JSON")
+
+
+def validate_chunk(source, translated, src_lang="en", tgt_lang="ar", aligned=False):
+    """Return (is_valid, reason).
+
+    ``aligned`` means the output matched the source paragraph by paragraph, so
+    it cannot be a refusal, and short passages get a wider length tolerance.
+    """
     if not translated or not translated.strip():
         return False, "Empty translation output"
     if re.search(r"</?(think|translation)>", translated, re.I):
@@ -121,6 +140,8 @@ def validate_chunk(source, translated, src_lang="en", tgt_lang="ar"):
 
     sw, tw = len(source.split()), len(translated.split())
     lo, hi = _RATIO_RANGES.get((src_lang, tgt_lang), _DEFAULT_RATIO)
+    if aligned and sw < 40:
+        lo, hi = lo * 0.4, hi * 2.5
     ratio = tw / sw if sw else 0
     if ratio < lo:
         return False, f"Output too short (word ratio {ratio:.2f} < {lo}) — likely omissions"
@@ -133,52 +154,11 @@ def validate_chunk(source, translated, src_lang="en", tgt_lang="ar"):
     if tgt_lang != "ar" and share > _MAX_LEFTOVER_ARABIC:
         return False, f"Untranslated Arabic left in output ({share:.0%})"
 
+    if aligned:
+        return True, ""
     head = translated.strip()[:80]
     src_head = source.strip()[:1]
     if not head.startswith(_DIALOGUE_START) and src_head not in _DIALOGUE_START:
         if _REFUSAL_START.match(head):
             return False, f"Refusal/commentary pattern at start of output ({head[:30]!r})"
     return True, ""
-
-
-# ── Checkpoint / resume ─────────────────────────────────────────────────────
-def chunk_hash(chunk):
-    return hashlib.sha1(chunk.encode("utf-8")).hexdigest()[:12]
-
-
-def load_progress(path):
-    """Read a JSONL checkpoint file. Corrupt lines are ignored, never fatal."""
-    done = {}
-    if not path or not os.path.exists(path):
-        return done
-    try:
-        handle = open(path, encoding="utf-8", errors="replace")
-    except OSError:
-        return done
-    with handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-                index = int(record["idx"])
-                if isinstance(record, dict):
-                    done[index] = record
-            except (ValueError, KeyError, TypeError):
-                continue
-    return done
-
-
-def append_progress(path, idx, chunk, text, validated):
-    """Append one checkpoint record (creates the parent directory if needed)."""
-    try:
-        directory = os.path.dirname(os.path.abspath(path))
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(
-                {"idx": idx, "hash": chunk_hash(chunk), "text": text, "validated": bool(validated)},
-                ensure_ascii=False) + "\n")
-    except OSError:
-        pass

@@ -13,6 +13,7 @@ from ui.sidebar import Sidebar
 from ui.strings import t
 from ui.tabs.about_tab import AboutTab
 from ui.tabs.glossary_tab import GlossaryTab
+from ui.tabs.review_tab import ReviewTab
 from ui.tabs.settings_tab import SettingsTab
 from ui.tabs.translation_tab import TranslationTab
 from ui.theme import ThemeManager, token_pair, sync_appearance
@@ -30,6 +31,7 @@ class MainWindow(ctk.CTk):
 
     TAB_TITLE_KEYS = {
         "translation": ("tab_translation", "trans_subtitle"),
+        "review": ("tab_review", "review_subtitle"),
         "glossary": ("tab_glossary", "glossary_subtitle"),
         "settings": ("tab_settings", "settings_subtitle"),
         "about": ("tab_about", "about_subtitle"),
@@ -160,6 +162,7 @@ class MainWindow(ctk.CTk):
 
     def _init_tabs(self) -> None:
         self.tabs["translation"] = TranslationTab(self.body_frame, self.config_manager)
+        self.tabs["review"] = ReviewTab(self.body_frame, self.config_manager)
         self.tabs["glossary"] = GlossaryTab(self.body_frame)
         self.tabs["settings"] = SettingsTab(self.body_frame, config_manager=self.config_manager)
         self.tabs["about"] = AboutTab(self.body_frame, self.config_manager)
@@ -238,7 +241,7 @@ class MainWindow(ctk.CTk):
             self._selecting = False
 
     def _bind_shortcuts(self) -> None:
-        for index, name in enumerate(("translation", "glossary", "settings", "about"), start=1):
+        for index, name in enumerate(("translation", "review", "glossary", "settings", "about"), start=1):
             self.bind(f"<Control-Key-{index}>", lambda _e, n=name: self.select_tab(n))
 
         self.bind("<F1>", lambda _e: self.show_shortcuts())
@@ -249,6 +252,17 @@ class MainWindow(ctk.CTk):
         self.bind("<Control-s>", lambda _e: self._save_current_tab())
         self.bind("<Control-S>", lambda _e: self._save_current_tab())
         self.bind("<Control-Shift-L>", lambda _e: self.sidebar.toggle_theme())
+
+    def open_review(self, directory: str, stage: str) -> None:
+        """Bring a book that waits for approval to the front."""
+        self.select_tab("review")
+        self.tabs["review"].open_project(directory, stage)
+
+    def set_languages(self, source: str, target: str) -> None:
+        """Follow the direction of a resumed book, in Settings too."""
+        if (source, target) != (self.config_manager.get("source_lang"), self.config_manager.get("target_lang")):
+            self.config_manager.update(source_lang=source, target_lang=target)
+            self.tabs["settings"].show_languages(source, target)
 
     def _translation_action(self, method: str) -> None:
         tab = self.tabs.get("translation")

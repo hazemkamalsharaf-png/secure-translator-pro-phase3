@@ -1,10 +1,13 @@
+"""Prompts of the publishing team and the transport to local / cloud models."""
+
+import re
 import threading
-import time
 
 import requests
 
 from core.logging_helper import AppLogger
-from core.text_utils import extract_translation, strip_markdown, strip_thinking
+from core.memory import ContextPacket
+from core.text_utils import extract_translation, parse_json_object, strip_thinking
 
 logger = AppLogger.get_instance()
 
@@ -15,6 +18,18 @@ class OutputTruncatedError(Exception):
     def __init__(self, message: str, partial: str = ""):
         super().__init__(message)
         self.partial = partial
+
+
+class TransportError(RuntimeError):
+    """The model could not be reached or refused the request.
+
+    Re-translating or splitting the text cannot fix this, so the engine stops
+    and lets the user resume.
+    """
+
+
+class BlockedError(RuntimeError):
+    """A safety filter returned no text; a retry or a smaller passage may pass."""
 
 
 _GEMINI_LOAD_ERROR = None
@@ -39,7 +54,7 @@ def _load_gemini():
         return "legacy", legacy_sdk
     except Exception as exc:  # noqa: BLE001
         _GEMINI_LOAD_ERROR = str(exc)
-        raise RuntimeError(
+        raise TransportError(
             "Cloud translation needs the Gemini SDK. Install it with: "
             "pip install google-generativeai"
         ) from exc
@@ -99,9 +114,17 @@ _GUIDANCE_GENERIC = (
 
 _OUTPUT_CONTRACT = (
     "OUTPUT CONTRACT: Put the complete translation inside <translation> and </translation> tags and write "
-    "nothing outside them. Plain text only: no markdown, no asterisks, no '#' headings, no bullet lists, no "
-    "notes. Titles and headings stay as plain separate lines."
+    "nothing outside them. No markdown, no asterisks, no '#' headings, no bullet lists, no notes."
 )
+
+_MARKER_RULES = (
+    "- Paragraphs are numbered [[1]], [[2]]... Return every number exactly once, in order, followed by that "
+    "paragraph. Never merge, split or skip paragraphs.\n"
+    "- Keep <i>…</i> and <b>…</b> around the corresponding words, keep {{fn1}}-style note marks where they "
+    "belong, and keep ' | ' between table cells."
+)
+
+_MAX_RATE_LIMIT_WAITS = 8
 
 
 class AgentOrchestrator:
@@ -119,12 +142,18 @@ class AgentOrchestrator:
         self._configured_gemini_key = None
         self._new_client = None
         self.stop_event = stop_event or threading.Event()
+        self._stage = ""
+        # Fixed for the whole run, so changing Settings mid-book cannot switch the direction.
+        self.languages = (self._configured("source_lang", "en"), self._configured("target_lang", "ar"))
         # Added to every call's temperature. The engine raises it on retries so a failing chunk is not
         # re-run with the exact same settings (which tends to fail the exact same way).
         self.temperature_offset = 0.0
 
     # ── Language helpers ────────────────────────────────────────────────────
     def _get_lang_code(self, key, default_code):
+        return self.languages[0 if key == "source_lang" else 1] or default_code
+
+    def _configured(self, key, default_code):
         return (self.config.get(key) or default_code).strip().lower()
 
     def _get_lang_name(self, key, default_code):
@@ -145,15 +174,28 @@ class AgentOrchestrator:
             return _GUIDANCE_EN_AR
         return _GUIDANCE_GENERIC
 
-    @staticmethod
-    def _finalize(raw):
-        """Raw model output -> clean plain text (tags, <think> blocks and markdown removed)."""
-        return strip_markdown(extract_translation(raw))
-
     # ── LLM transport ───────────────────────────────────────────────────────
-    def _call_llm(self, system_prompt, user_prompt, temperature=0.3):
+    def _wait(self, seconds):
+        """Sleep between retries, but wake up at once when the user stops the run."""
+        if self.stop_event.wait(seconds):
+            raise TransportError("Translation stopped by the user.")
+
+    def _model_for_stage(self, configured):
+        stage_models = self.config.get("stage_models") or {}
+        return (stage_models.get(self._stage) or "").strip() or configured
+
+    @staticmethod
+    def _rate_limit_delay(response, attempt):
+        """Seconds to wait after HTTP 429: the server's Retry-After, else 5, 10, 20, 40, 60."""
+        try:
+            return min(120.0, max(1.0, float((getattr(response, "headers", None) or {}).get("Retry-After"))))
+        except (TypeError, ValueError):
+            return min(60.0, 5.0 * 2 ** attempt)
+
+    def _call_llm(self, system_prompt, user_prompt, temperature=0.3, stage=""):
+        self._stage = stage
         if self.stop_event.is_set():
-            raise RuntimeError("Translation stopped by the user.")
+            raise TransportError("Translation stopped by the user.")
         temperature = min(1.0, temperature + self.temperature_offset)
         if hasattr(self.config_manager, "get_config"):
             self.config = self.config_manager.get_config()
@@ -172,7 +214,7 @@ class AgentOrchestrator:
 
         base_url = settings.get("base_url", "http://localhost:1234/v1").strip().rstrip('/')
         url = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
-        model = settings.get("model_name", "local-model")
+        model = self._model_for_stage(settings.get("model_name", "local-model"))
         local_api_key = (settings.get("api_key") or "").strip()
         request_headers = {}
         if local_api_key:
@@ -203,7 +245,7 @@ class AgentOrchestrator:
         last_error = None
         for attempt in range(max_retries + 1):
             if self.stop_event.is_set():
-                raise RuntimeError("Translation stopped by the user.")
+                raise TransportError("Translation stopped by the user.")
             try:
                 logger.debug(
                     f"LLM request attempt {attempt + 1}/{max_retries + 1} → {url} "
@@ -217,9 +259,9 @@ class AgentOrchestrator:
                 except ValueError:
                     if response.status_code >= 500 and attempt < max_retries:
                         last_error = f"Non-JSON server response ({response.status_code})"
-                        time.sleep(2 * (attempt + 1))
+                        self._wait(2 * (attempt + 1))
                         continue
-                    raise RuntimeError(f"Local LLM Error: Received non-JSON response. Status: {response.status_code}")
+                    raise TransportError(f"Local LLM Error: Received non-JSON response. Status: {response.status_code}")
 
                 if response.status_code == 200:
                     if 'choices' in data and data['choices']:
@@ -237,37 +279,37 @@ class AgentOrchestrator:
                         return (message.get('content') or "").strip()
                     elif 'error' in data:
                         logger.error(f"LM Studio error detail: {data['error']}")
-                        raise RuntimeError(f"LM Studio refused the prompt: {data['error']}")
+                        raise TransportError(f"LM Studio refused the prompt: {data['error']}")
                     else:
-                        raise RuntimeError("Received a 200 OK, but no 'choices' or 'error' key found in JSON.")
+                        raise TransportError("Received a 200 OK, but no 'choices' or 'error' key found in JSON.")
                 else:
                     error_msg = data.get('error', response.text)
                     if response.status_code >= 500 and attempt < max_retries:
                         last_error = f"Server error ({response.status_code}): {error_msg}"
                         logger.warning(f"Local server error — retrying ({attempt + 1}/{max_retries})…")
-                        time.sleep(2 * (attempt + 1))
+                        self._wait(2 * (attempt + 1))
                         continue
-                    raise RuntimeError(f"Local LLM Error ({response.status_code}): {error_msg}")
+                    raise TransportError(f"Local LLM Error ({response.status_code}): {error_msg}")
 
             except requests.exceptions.Timeout:
                 last_error = f"Request timed out after {timeout}s"
                 if attempt < max_retries:
                     logger.warning(f"Timeout — retrying ({attempt + 1}/{max_retries})…")
                     continue
-                raise RuntimeError(f"LLM request timed out: {last_error}. Try increasing the timeout in settings.")
+                raise TransportError(f"LLM request timed out: {last_error}. Try increasing the timeout in settings.")
             except requests.exceptions.ConnectionError:
                 last_error = "Connection failed — is LM Studio running?"
                 if attempt < max_retries:
                     logger.warning(f"Connection error — retrying ({attempt + 1}/{max_retries})…")
                     continue
-                raise RuntimeError(f"Cannot connect to LLM server: {last_error}. Ensure LM Studio server is running.")
+                raise TransportError(f"Cannot connect to LLM server: {last_error}. Ensure LM Studio server is running.")
             except OutputTruncatedError:
                 raise
             except RuntimeError:
                 # Non-retryable (LM Studio refusal, truncated output, bad JSON)
                 raise
 
-        raise RuntimeError(f"LLM request failed after {max_retries + 1} attempts: {last_error}")
+        raise TransportError(f"LLM request failed after {max_retries + 1} attempts: {last_error}")
 
     def _call_cloud_openai(self, system_prompt, user_prompt, temperature=0.3):
         """Call any OpenAI-compatible cloud endpoint (OpenAI, OpenRouter, Groq…)."""
@@ -275,14 +317,14 @@ class AgentOrchestrator:
         api_key = (settings.get("api_key") or "").strip()
         base_url = (settings.get("base_url") or "").strip().rstrip("/")
         if not base_url:
-            raise RuntimeError(
+            raise TransportError(
                 "Cloud API URL is missing. Add the provider's chat-completions URL in "
                 "Settings → Cloud API connection."
             )
         url = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
-        model_name = (settings.get("model_name") or "").strip()
+        model_name = self._model_for_stage((settings.get("model_name") or "").strip())
         if not model_name:
-            raise RuntimeError("Cloud model name is missing. Add it in Settings → Cloud API connection.")
+            raise TransportError("Cloud model name is missing. Add it in Settings → Cloud API connection.")
 
         max_retries = int(settings.get("max_retries", 2))
         max_tokens = int(settings.get("max_output_tokens", 0) or 0)
@@ -304,20 +346,31 @@ class AgentOrchestrator:
             payload["max_tokens"] = max_tokens
 
         last_error = None
-        for attempt in range(max_retries + 1):
+        rate_limited = 0
+        attempt = -1
+        while attempt < max_retries:
+            attempt += 1
             if self.stop_event.is_set():
-                raise RuntimeError("Translation stopped by the user.")
+                raise TransportError("Translation stopped by the user.")
             try:
                 response = self.session.post(url, json=payload, timeout=timeout,
                                              headers=headers or None)
+                if response.status_code == 429 and rate_limited < _MAX_RATE_LIMIT_WAITS:
+                    # Common on free models. Waiting does not use up the normal retries.
+                    delay = self._rate_limit_delay(response, rate_limited)
+                    rate_limited += 1
+                    attempt -= 1
+                    logger.warning(f"Cloud API rate limit reached; waiting {delay:.0f}s")
+                    self._wait(delay)
+                    continue
                 try:
                     data = response.json()
                 except ValueError:
                     if response.status_code >= 500 and attempt < max_retries:
                         last_error = f"Non-JSON server response ({response.status_code})"
-                        time.sleep(2 * (attempt + 1))
+                        self._wait(2 * (attempt + 1))
                         continue
-                    raise RuntimeError(
+                    raise TransportError(
                         f"Cloud API returned a non-JSON response (HTTP {response.status_code})."
                     )
 
@@ -325,7 +378,7 @@ class AgentOrchestrator:
                     choices = data.get("choices") or []
                     if not choices:
                         error = data.get("error") or "no choices in the response"
-                        raise RuntimeError(f"Cloud API returned no translation: {error}")
+                        raise TransportError(f"Cloud API returned no translation: {error}")
                     choice = choices[0]
                     message = choice.get("message", {})
                     if choice.get("finish_reason") == "length":
@@ -342,14 +395,14 @@ class AgentOrchestrator:
                 error_detail = data.get("error", response.text)
                 if response.status_code >= 500 and attempt < max_retries:
                     last_error = f"Server error ({response.status_code}): {error_detail}"
-                    time.sleep(2 * (attempt + 1))
+                    self._wait(2 * (attempt + 1))
                     continue
                 if response.status_code in (401, 403):
-                    raise RuntimeError(
+                    raise TransportError(
                         f"Cloud API rejected the key (HTTP {response.status_code}). "
-                        "Check the Password / API key in Settings."
+                        f"Check the Password / API key in Settings. Server said: {str(error_detail)[:200]}"
                     )
-                raise RuntimeError(f"Cloud API error ({response.status_code}): {error_detail}")
+                raise TransportError(f"Cloud API error ({response.status_code}): {error_detail}")
 
             except OutputTruncatedError:
                 raise
@@ -357,29 +410,29 @@ class AgentOrchestrator:
                 last_error = f"Request timed out after {timeout}s"
                 if attempt < max_retries:
                     continue
-                raise RuntimeError(f"Cloud API request timed out: {last_error}")
+                raise TransportError(f"Cloud API request timed out: {last_error}")
             except requests.exceptions.ConnectionError:
                 last_error = f"Could not connect to {url}"
                 if attempt < max_retries:
                     continue
-                raise RuntimeError(f"Cloud API connection failed: {last_error}")
+                raise TransportError(f"Cloud API connection failed: {last_error}")
             except requests.exceptions.RequestException as exc:
                 last_error = str(exc)
                 if attempt < max_retries:
                     continue
-                raise RuntimeError(f"Cloud API request failed: {last_error}")
+                raise TransportError(f"Cloud API request failed: {last_error}")
             except RuntimeError:
                 raise
 
-        raise RuntimeError(f"Cloud API request failed after {max_retries + 1} attempts: {last_error}")
+        raise TransportError(f"Cloud API request failed after {max_retries + 1} attempts: {last_error}")
 
     def _call_cloud_gemini(self, system_prompt, user_prompt, temperature=0.3):
         settings = self.config.get("cloud_settings", {})
         api_key = (settings.get("api_key") or "").strip()
         if not api_key:
-            raise RuntimeError("Cloud API key is missing. Add it in Settings → Cloud model.")
+            raise TransportError("Cloud API key is missing. Add it in Settings → Cloud model.")
 
-        model_name = settings.get("model_name") or "gemini-2.5-flash"
+        model_name = self._model_for_stage(settings.get("model_name") or "gemini-2.5-flash")
         max_retries = int(settings.get("max_retries", 2))
         max_output_tokens = int(settings.get("max_output_tokens", 0) or 0)
         provider = settings.get("provider", "gemini")
@@ -397,7 +450,7 @@ class AgentOrchestrator:
 
         for attempt in range(max_retries + 1):
             if self.stop_event.is_set():
-                raise RuntimeError("Translation stopped by the user.")
+                raise TransportError("Translation stopped by the user.")
             try:
                 if sdk_kind == "new":
                     from google.genai import types  # type: ignore
@@ -411,10 +464,13 @@ class AgentOrchestrator:
                     response = self._new_client.models.generate_content(
                         model=model_name, contents=user_prompt, config=config
                     )
+                    candidates = getattr(response, "candidates", None) or []
+                    if candidates and "MAX_TOKENS" in str(getattr(candidates[0], "finish_reason", "")):
+                        raise OutputTruncatedError("Gemini output was cut off (MAX_TOKENS).")
                     try:
                         text = response.text
                     except Exception as exc:  # blocked or empty candidate
-                        raise RuntimeError(
+                        raise BlockedError(
                             f"Gemini returned no text (blocked by a safety filter or empty): {exc}"
                         ) from exc
                 else:
@@ -437,7 +493,7 @@ class AgentOrchestrator:
                         text = response.text
                     except ValueError:
                         feedback = getattr(response, "prompt_feedback", None)
-                        raise RuntimeError(
+                        raise BlockedError(
                             f"Gemini returned no text (blocked by a safety filter or empty). {feedback or ''}"
                         )
 
@@ -446,6 +502,10 @@ class AgentOrchestrator:
 
             except OutputTruncatedError:
                 raise
+            except BlockedError:
+                raise
+            except TransportError as exc:
+                raise TransportError(f"Gemini API error (model={model_name}): {exc}") from exc
             except Exception as exc:  # noqa: BLE001 - classify and retry
                 message = str(exc)
                 transient = any(
@@ -459,159 +519,233 @@ class AgentOrchestrator:
                         f"Gemini transient error, retrying in {wait}s "
                         f"({attempt + 1}/{max_retries}): {message[:120]}"
                     )
-                    time.sleep(wait)
+                    self._wait(wait)
                     continue
-                raise RuntimeError(f"Gemini API error (model={model_name}): {message}")
+                raise TransportError(f"Gemini API error (model={model_name}): {message}")
 
-    # ── Agent 0: Document Style & Voice Profiler (runs ONCE per file) ───────
-    def run_style_profiler_agent(self, sample_text, custom_persona=""):
-        """
-        Analyzes a multi-point sample of the document ONCE before chunk translation starts
-        (use text_utils.build_style_sample). Returns a compact Style & Voice Blueprint that is
-        injected into every later agent prompt for consistency.
-        """
-        src_lang = self._get_source_lang_name()
-        tgt_lang = self._get_target_lang_name()
+    # ── Prompt helpers ──────────────────────────────────────────────────────
+    def _system(self, role, packet, persona, rules, contract=_OUTPUT_CONTRACT):
+        """Book-level material first: identical across calls, so providers can cache it."""
+        parts = [role]
+        if persona:
+            parts.append(f"PUBLISHER'S INSTRUCTIONS\n{persona}")
+        parts.append(self._pair_guidance())
+        if packet.book:
+            parts.append(packet.book)
+        parts += [rules, contract]
+        return "\n\n".join(parts)
 
+    @staticmethod
+    def _context(packet):
+        head = f"{packet.passage}\n\n" if packet.passage else ""
+        return f"{head}[MANDATORY NAMES AND TERMS — use exactly these renderings]\n{packet.terms or 'None.'}\n\n"
+
+    # ── Agent 1: Analyst (reads the whole book before translation starts) ───
+    def run_analysis_agent(self, section_text, title="", known_terms=""):
+        """Return ``{"summary", "characters", "places", "terms"}`` for one chapter."""
+        src, tgt = self._get_source_lang_name(), self._get_target_lang_name()
         system_prompt = (
-            "You are a senior literary analyst and translation director.\n"
-            f"The user gives you {src_lang} excerpts taken from different parts of ONE book. Write a compact "
-            f"Style & Voice Blueprint to guide a {src_lang}-to-{tgt_lang} translation team.\n"
-            "Output EXACTLY 5 bullet points, in English, each starting with '- ':\n"
-            "1. Genre & register of the MAIN narrative. A solemn prologue, epigraph or title block must not "
-            "define the whole book: if the rest is plainer, describe the main text and mention the opening "
-            "only as an exception.\n"
-            "2. Narrative POV & tense.\n"
-            "3. Pacing & sentence rhythm.\n"
-            "4. Dialogue vs narration: how characters speak (formality, humour, differences between speakers).\n"
-            f"5. TARGET REGISTER: in plain words, what the {tgt_lang} translation should sound like, and what "
-            "it must avoid (for example: 'plain modern literary English; no archaic or biblical wording').\n"
-            "Do NOT translate the excerpts. No markdown other than the leading '- '."
+            f"You prepare a {src} book for translation into {tgt} at a publishing house. Read the chapter and "
+            "record what the translators must remember. Reply with ONE JSON object and nothing else:\n"
+            '{"summary": "4-7 English sentences: who does what to whom, where, and how it ends",\n'
+            ' "characters": [{"source": "", "target": "", "gender": "male|female|plural|unknown", '
+            '"note": "role, relations, way of speaking; max 15 words"}],\n'
+            ' "places": [{"source": "", "target": "", "note": ""}],\n'
+            ' "terms": [{"source": "", "target": "", "note": ""}]}\n\n'
+            "RULES\n"
+            f"- \"source\" is the exact {src} spelling found in the chapter, without attached prefixes or suffixes.\n"
+            f"- \"target\" is the {tgt} form every translator will use. Famous names take their standard form.\n"
+            "- List only real proper names and fixed nicknames under characters and places. Ordinary words "
+            "(a woman, the house, a blue door) are never listed. A city is a place, not a character.\n"
+            "- \"terms\": recurring titles, forms of address, invented or culture-specific words that need one "
+            "fixed rendering. Never ordinary vocabulary. At most 15.\n"
+            "- Decide gender only from evidence in the text; otherwise use \"unknown\".\n"
+            "- Reuse the renderings of the names already recorded; do not record them again unless you learned "
+            "their gender or role.\n\n"
+            f"{self._pair_guidance()}"
         )
         user_prompt = (
-            f"[USER PERSONA / NOTES]\n{custom_persona if custom_persona else 'Standard literary fidelity.'}\n\n"
-            f"[EXCERPTS ({src_lang})]\n---\n{sample_text[:6500]}\n---\n"
-            "Write the 5-point Style & Voice Blueprint now:"
+            f"[ALREADY RECORDED]\n{known_terms or 'Nothing yet.'}\n\n"
+            f"[CHAPTER{': ' + title if title else ''}]\n---\n{section_text}\n---\nReturn the JSON object now."
         )
-        logger.debug(f"Style profiler agent analyzing {len(sample_text[:6500])} chars")
-        blueprint = strip_thinking(self._call_llm(system_prompt, user_prompt, temperature=0.2))
-        logger.info("Style profiler agent generated document blueprint")
-        return f"DOCUMENT STYLE & VOICE BLUEPRINT:\n{blueprint}"
+        data = parse_json_object(self._call_llm(system_prompt, user_prompt, temperature=0.1, stage="analysis"))
+        result = {"summary": str(data.get("summary") or "").strip()}
+        for key in ("characters", "places", "terms"):
+            items = data.get(key)
+            result[key] = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+        if not result["summary"]:
+            raise ValueError("The analysis has no summary")
+        return result
 
-    # ── Agent 1: Literary Drafting Agent ────────────────────────────────────
-    def run_drafting_agent(self, text, context, glossary_rules, tone_info, custom_persona):
-        # Ensure previous context is correctly passed for translation continuity
-        src_lang = self._get_source_lang_name()
-        tgt_lang = self._get_target_lang_name()
-        tone_instruction = tone_info.get("instruction", "") if isinstance(tone_info, dict) else ""
+    def run_term_audit_agent(self, entries, summaries=""):
+        """Judge recorded names against quotations from the whole book.
 
+        One chapter is often not enough to read an unvocalized or ambiguous word,
+        and a wrong rendering in the list would be repeated through the book.
+        Returns ``{"fix": [...], "remove": [source, ...]}``.
+        """
+        src, tgt = self._get_source_lang_name(), self._get_target_lang_name()
         system_prompt = (
-            f"{custom_persona}\n"
-            f"{tone_instruction}\n\n"
-            f"{self._pair_guidance()}\n\n"
+            f"You are the terminology editor of a publishing house ({src} into {tgt}). The list below was made "
+            "chapter by chapter, before the whole story was known, and it contains mistakes. Every translator will "
+            "be forced to use it, so a mistake would be repeated in the whole book. For EACH entry, read all its "
+            "quotations and ask:\n"
+            "1. Which meanings or readings can the word have (different vowels, homographs, figurative use)? Which "
+            "one fits EVERY quotation and the plot? If the recorded translation follows another reading, fix it.\n"
+            "2. Is it really a person, a place or a term? Is the gender right? Is the note true?\n"
+            "3. Is it an ordinary word that needs no fixed rendering? Then remove it.\n"
+            "The quotations are the evidence; summaries and notes may repeat the same mistakes.\n"
+            "Reply with ONE JSON object and nothing else. List only entries that must change:\n"
+            '{"fix": [{"source": "exactly as listed", "reason": "short", "target": "", '
+            '"kind": "character|place|term", "gender": "male|female|plural|unknown", "note": "max 15 words"}],\n'
+            ' "remove": ["source"]}'
+        )
+        user_prompt = f"[CHAPTER SUMMARIES]\n{summaries or 'Not available.'}\n\n[LIST WITH QUOTATIONS]\n{entries}"
+        data = parse_json_object(self._call_llm(system_prompt, user_prompt, temperature=0.1, stage="analysis"))
+        fixes, removed = data.get("fix"), data.get("remove")
+        return {
+            "fix": [item for item in fixes if isinstance(item, dict)] if isinstance(fixes, list) else [],
+            "remove": [str(item) for item in removed] if isinstance(removed, list) else [],
+        }
+
+    # ── Agent 2: Editorial director (synopsis and style guide) ──────────────
+    def run_brief_agent(self, summaries, sample_text, persona=""):
+        """Return ``(synopsis, style_guide)`` for the whole book."""
+        src, tgt = self._get_source_lang_name(), self._get_target_lang_name()
+        system_prompt = (
+            f"You are the editorial director of a publishing house. A {src} book will be translated into {tgt} by "
+            "a team. From the chapter summaries and excerpts write, in English:\n"
+            "<synopsis>150-250 words: premise, main characters and their relations, setting, arc, ending."
+            "</synopsis>\n"
+            "<style>Exactly 6 lines starting with '- ': (1) genre and register of the MAIN narrative; a solemn "
+            "prologue must not define the whole book; (2) point of view, and ONE narrative tense for the "
+            "translation: the tense the source narrates in; (3) rhythm and sentence length; (4) dialogue: how the main characters differ in speech; "
+            f"(5) how the {tgt} should sound and what it must avoid; (6) one convention each for quotation marks, "
+            "honorifics and numbers.</style>\n"
+            "Do not translate the excerpts. Write nothing outside the two tags."
+        )
+        user_prompt = (
+            f"[PUBLISHER'S INSTRUCTIONS]\n{persona or 'Standard literary fidelity.'}\n\n"
+            f"[CHAPTER SUMMARIES]\n{summaries or 'Not available.'}\n\n[EXCERPTS]\n---\n{sample_text}\n---"
+        )
+        raw = strip_thinking(self._call_llm(system_prompt, user_prompt, temperature=0.2, stage="analysis"))
+        found = {
+            name: (match.group(1).strip() if match else "")
+            for name in ("synopsis", "style")
+            for match in [re.search(rf"<{name}>(.*?)(?:</|<(?:synopsis|style)>|$)", raw, re.S | re.I)]
+        }
+        if not found["style"]:
+            raise ValueError("The style guide is missing")
+        return found["synopsis"], found["style"]
+
+    # ── Agent 3: Translator ─────────────────────────────────────────────────
+    def run_drafting_agent(self, text, packet=None, persona="", note=""):
+        packet = packet or ContextPacket()
+        src, tgt = self._get_source_lang_name(), self._get_target_lang_name()
+        system_prompt = self._system(
+            f"You are a literary translator working on one book, {src} into {tgt}. You know the whole story.",
+            packet, persona,
             "TRANSLATION PROTOCOL\n"
-            f"- Translate the source from {src_lang} into {tgt_lang}.\n"
-            "- Every sentence of the source must appear in the translation: no summarizing, no omissions, "
-            "no additions, no commentary.\n"
-            "- Keep the order of the text and the paragraph breaks (one source paragraph -> one translated "
-            "paragraph). Headings and titles stay as separate plain lines.\n"
-            "- Match the register and intensity of the source; do not embellish.\n"
-            f"- Mandatory glossary (use exactly these renderings): {glossary_rules if glossary_rules else 'None'}\n\n"
-            f"{_OUTPUT_CONTRACT}"
+            "- Every sentence of the source must appear in the translation: no summarizing, omission, addition "
+            "or commentary.\n"
+            "- Use the context to resolve pronouns, omitted subjects, tense, irony and references to earlier events.\n"
+            f"- The result must read as prose written in {tgt}; match the register and intensity of the source.\n"
+            + _MARKER_RULES,
         )
         user_prompt = (
-            "[PREVIOUS TRANSLATED TEXT — for continuity of names, pronouns and tone only. "
-            f"Do NOT translate or repeat it]\n{context if context else 'None (this is the start).'}\n\n"
-            f"[SOURCE TEXT ({src_lang}) — TRANSLATE THIS]\n---\n{text}\n---\n"
-            f"Translate the whole source text into {tgt_lang} now."
+            self._context(packet)
+            + (f"[THE EDITOR'S NOTE FOR THIS PASSAGE — obey it]\n{note}\n\n" if note else "")
+            + f"[SOURCE TEXT ({src}) — TRANSLATE THIS]\n---\n{text}\n---\n"
+            f"Translate every numbered paragraph into {tgt} now."
         )
-        logger.debug(f"Drafting agent ({src_lang} -> {tgt_lang}): {len(text)} chars")
-        result = self._finalize(self._call_llm(system_prompt, user_prompt, temperature=0.3))
-        logger.info(f"Drafting agent: {len(result)} chars returned")
-        return result
+        return extract_translation(self._call_llm(system_prompt, user_prompt, temperature=0.3, stage="draft"))
 
-    # ── Agent 2: Source-Aware Critic & Fidelity Agent ───────────────────────
-    def run_critic_agent(self, draft, source_text="", glossary_rules="", tone_info=None):
-        src_lang = self._get_source_lang_name()
-        tgt_lang = self._get_target_lang_name()
-        tone_instruction = tone_info.get("instruction", "") if isinstance(tone_info, dict) else ""
+    # ── Agent 4: Bilingual reviser ──────────────────────────────────────────
+    def run_review_agent(self, source_text, draft, packet=None, persona=""):
+        """Return ``(corrected_text, new_terms)``."""
+        packet = packet or ContextPacket()
+        src, tgt = self._get_source_lang_name(), self._get_target_lang_name()
+        system_prompt = self._system(
+            f"You are a senior bilingual reviser ({src} into {tgt}). Compare the draft with the source sentence by "
+            "sentence and correct it.",
+            packet, persona,
+            "CHECK, IN THIS ORDER\n"
+            "1. MISTRANSLATION: ambiguous words, wrong subject or object, wrong tense, a common word taken for a name.\n"
+            "2. CONTINUITY with the previous passage and the people listed: who is speaking, he/she, tense, names, "
+            "forms of address, facts.\n"
+            "3. OMISSION / ADDITION: every source sentence is present, nothing is added.\n"
+            "4. MANDATORY NAMES AND TERMS are used exactly.\n"
+            f"5. LITERAL idioms, metaphors and humour, and any {tgt} that sounds translated.\n"
+            "Copy sentences that are already right unchanged. Do not shorten.\n" + _MARKER_RULES,
+            contract=_OUTPUT_CONTRACT.replace("write nothing outside them", "write nothing else except the list below")
+            + "\nAfter </translation> add <new_terms></new_terms>: one 'source => target' line for each proper name "
+              "in the passage that is missing from the mandatory list. Leave it empty if there is none.",
+        )
+        user_prompt = (
+            self._context(packet)
+            + f"[SOURCE TEXT ({src})]\n---\n{source_text}\n---\n\n[DRAFT TRANSLATION ({tgt})]\n---\n{draft}\n---\n\n"
+            f"Return the corrected {tgt} translation with the same paragraph numbers."
+        )
+        raw = strip_thinking(self._call_llm(system_prompt, user_prompt, temperature=0.2, stage="review"))
+        terms = []
+        listed = re.search(r"<new_terms>(.*?)(?:</new_terms>|$)", raw, re.S | re.I)
+        if listed:
+            raw = raw[:listed.start()] + raw[listed.end():]
+            for line in listed.group(1).splitlines():
+                source, arrow, target = line.partition("=>")
+                source, target = source.strip(" -•\"'\t"), target.strip(" \"'\t")
+                if arrow and source and target and len(source.split()) <= 5:
+                    terms.append((source, target))
+        return extract_translation(raw), terms
 
+    # ── Agent 5: Literary editor (never sees the source) ────────────────────
+    def run_literary_edit_agent(self, text, packet=None, persona=""):
+        packet = packet or ContextPacket()
+        tgt = self._get_target_lang_name()
+        system_prompt = self._system(
+            f"You are the literary editor of a {tgt} publishing house. The chapter below will be printed. You do not "
+            f"have the original; judge it only as {tgt} prose.",
+            packet, persona,
+            "EDIT FOR\n"
+            "- sentences that sound translated, stiff word order, needless repetition and connectors;\n"
+            "- rhythm and flow across paragraphs, natural dialogue, a distinct voice for each speaker;\n"
+            "- one narrative tense and one register through the whole chapter; correct punctuation.\n"
+            "NEVER change facts, events, names, numbers, who speaks or what is implied. Never add imagery, explain, "
+            "shorten or merge paragraphs. If a sentence is unclear, leave it as it is. Leave good sentences alone.\n"
+            + _MARKER_RULES,
+        )
+        user_prompt = (
+            self._context(packet)
+            + f"[CHAPTER TEXT ({tgt}) — EDIT THIS]\n---\n{text}\n---\nReturn the full edited text, with every "
+            f"sentence, as {max(1, text.count('[['))} numbered paragraph(s). Do not summarize."
+        )
+        return extract_translation(self._call_llm(system_prompt, user_prompt, temperature=0.3, stage="edit"))
+
+    # ── Agent 6: Final checker ──────────────────────────────────────────────
+    def run_check_agent(self, source_text, translation, packet=None):
+        """Return a list of ``{"p", "severity", "type", "note", "fix"}``."""
+        packet = packet or ContextPacket()
+        src, tgt = self._get_source_lang_name(), self._get_target_lang_name()
         system_prompt = (
-            f"You are a senior bilingual editor ({src_lang} -> {tgt_lang}).\n"
-            f"{tone_instruction}\n\n"
-            f"{self._pair_guidance()}\n\n"
-            "Compare the DRAFT with the SOURCE sentence by sentence and correct the draft. Check, in this order:\n"
-            "1. MISTRANSLATION: wrong reading of an ambiguous word, wrong subject/object, wrong tense, a verb "
-            "or common word mistaken for a name, invented names.\n"
-            "2. OMISSION / ADDITION: every source sentence is present; nothing is added.\n"
-            "3. GLOSSARY & CONSISTENCY: mandatory terms used exactly; recurring terms rendered the same way.\n"
-            f"4. REGISTER: remove archaic or over-ornate wording the source does not justify, and any "
-            f"translationese that makes the {tgt_lang} sound unnatural.\n\n"
-            "MINIMAL EDITS: if a sentence is already correct and natural, copy it unchanged. Do not rewrite "
-            "for taste. Do not shorten. Keep the paragraph breaks.\n"
-            f"- Mandatory glossary: {glossary_rules if glossary_rules else 'None'}\n\n"
-            f"{_OUTPUT_CONTRACT}"
+            f"You are the last proofreader before printing a {src} into {tgt} translation. Report only REAL errors, "
+            "not matters of taste. Reply with ONE JSON object and nothing else:\n"
+            '{"issues": [{"p": 3, "severity": "major|minor", "type": "meaning|omission|addition|name|pronoun|'
+            'consistency|language", "note": "short English explanation", '
+            f'"fix": "the complete corrected {tgt} paragraph"}}]}}\n'
+            '- "p" is the paragraph number. "major" = the reader is told something wrong or loses content.\n'
+            '- "fix" repeats the whole paragraph without its number, changing only the error and keeping <i>, <b> '
+            "and {{fn}} marks.\n"
+            '- The mandatory list can itself be wrong. If one of its renderings contradicts the source here, report '
+            'it with type "name".\n'
+            '- If everything is correct return {"issues": []}.\n\n' + self._pair_guidance()
         )
-
-        if source_text:
-            user_prompt = (
-                f"[SOURCE TEXT ({src_lang})]\n---\n{source_text}\n---\n\n"
-                f"[DRAFT TRANSLATION ({tgt_lang})]\n---\n{draft}\n---\n\n"
-                f"Return the corrected {tgt_lang} translation."
-            )
-        else:
-            user_prompt = (
-                f"[DRAFT TRANSLATION ({tgt_lang})]\n---\n{draft}\n---\n\n"
-                f"No source is available: only fix awkward or unnatural {tgt_lang} and terminology "
-                "inconsistencies, keeping every detail. Return the corrected text."
-            )
-
-        logger.debug(f"Critic agent ({tgt_lang}): {len(draft)} chars")
-        result = self._finalize(self._call_llm(system_prompt, user_prompt, temperature=0.2))
-        logger.info(f"Critic agent: {len(result)} chars returned")
-        return result
-
-    # ── Agent 3: Voice & Idiom Polish (kept under its old name) ─────────────
-    def run_cultural_expert_agent(self, refined_text, source_text="", glossary_rules="", tone_info=None):
-        # Add specific rules for cultural expressions and idioms
-        src_lang = self._get_source_lang_name()
-        tgt_lang = self._get_target_lang_name()
-        tone_instruction = tone_info.get("instruction", "") if isinstance(tone_info, dict) else ""
-
-        system_prompt = (
-            f"You are a literary stylist and cultural mediator for {tgt_lang} ({src_lang} -> {tgt_lang}). "
-            "This is the LAST pass: voice and idiom only.\n"
-            f"{tone_instruction}\n\n"
-            f"{self._pair_guidance()}\n\n"
-            "Fix ONLY what is flat or wrong:\n"
-            f"1. Idioms, metaphors, humour or sarcasm that were rendered literally: express them in natural "
-            f"{tgt_lang} while keeping the original image and tone.\n"
-            "2. Character voices: speakers who sound identical although the source distinguishes them "
-            "(formality, temperament, humour).\n"
-            "3. Tonal mismatch with the source. Narration stays at the register of the source — do NOT "
-            "elevate or ornament it.\n\n"
-            "NEVER change the meaning, delete or add details, alter glossary terms or change the paragraph "
-            "structure. If the text already reads well, return it unchanged.\n"
-            f"- Mandatory glossary: {glossary_rules if glossary_rules else 'None'}\n\n"
-            f"{_OUTPUT_CONTRACT}"
+        user_prompt = (
+            self._context(packet)
+            + f"[SOURCE ({src})]\n---\n{source_text}\n---\n\n[TRANSLATION ({tgt})]\n---\n{translation}\n---"
         )
-
-        if source_text:
-            user_prompt = (
-                f"[SOURCE TEXT ({src_lang})]\n---\n{source_text}\n---\n\n"
-                f"[CURRENT TRANSLATION ({tgt_lang})]\n---\n{refined_text}\n---\n\n"
-                f"Return the final {tgt_lang} text."
-            )
-        else:
-            user_prompt = (
-                f"[CURRENT TRANSLATION ({tgt_lang})]\n---\n{refined_text}\n---\n\n"
-                f"Return the final {tgt_lang} text."
-            )
-
-        logger.debug(f"Cultural expert agent ({tgt_lang}): {len(refined_text)} chars")
-        result = self._finalize(self._call_llm(system_prompt, user_prompt, temperature=0.2))
-        logger.info(f"Cultural expert agent: {len(result)} chars returned")
-        return result
+        data = parse_json_object(self._call_llm(system_prompt, user_prompt, temperature=0.1, stage="check"))
+        issues = data.get("issues")
+        return [issue for issue in issues if isinstance(issue, dict)] if isinstance(issues, list) else []
 
     def close(self):
         # Ensure all resources are properly closed to prevent memory leaks

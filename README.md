@@ -1,15 +1,15 @@
 # Secure Translator Pro
 
-[![Version](https://img.shields.io/badge/version-2.1.3-4f46e5.svg)](https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases)
+[![Version](https://img.shields.io/badge/version-3.0.0-4f46e5.svg)](https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(64--bit)-lightgrey.svg)]()
 
-> استوديو ترجمة أدبية خاص يعمل على سطح المكتب، بخط أنابيب من أربعة وكلاء، ونماذج محلية أو سحابية.
-> A private desktop studio for long-form literary translation, powered by a four-agent pipeline over a local or cloud model.
+> استوديو ترجمة أدبية خاص يعمل على سطح المكتب، بفريق نشر يتذكر الكتاب كله، ونماذج محلية أو سحابية.
+> A private desktop studio for long-form literary translation, with a publishing team that remembers the whole book, over a local or cloud model.
 
 - **المستودع / Repository:** <https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3>
-- **الإصدار / Version:** `v2.1.3`
+- **الإصدار / Version:** `v3.0.0`
 - **الترخيص / License:** MIT (© 2026 Hazem Kamal Sharaf)
 - **التوثيق / Docs:** [دليل المستخدم](docs/USER_GUIDE.md) · [User guide](docs/USER_GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md)
 
@@ -21,14 +21,25 @@
 
 **Secure Translator Pro** تطبيق سطح مكتب لترجمة الكتب والمستندات الطويلة بين العربية والإنجليزية، مع دعم الفرنسية والألمانية والإسبانية. لا يرسل التطبيق النص إلى أي خدمة إلا إذا اخترت المحرّك السحابي صراحةً؛ ففي الوضع المحلي يبقى كل شيء على جهازك.
 
-يعمل التطبيق بخط أنابيب من **أربعة وكلاء**: تحليل واحد لأسلوب المستند في البداية، ثم ثلاث مراحل متتابعة لكل قطعة (chunk):
+يعمل التطبيق كدار نشر صغيرة: يقرأ الكتاب كله أولًا، ثم يترجم كل فقرة وهو يتذكر ما سبقها.
 
-| المرحلة | الوكيل | ما يفعله |
+| المرحلة | الدور | ما يفعله |
 |---|---|---|
-| 0 | وكيل تحليل الأسلوب والصوت | يُشغَّل **مرة واحدة** لكل مستند على عيّنة من بدايته ووسطه وآخره، ويُخرج «مخطط أسلوب» من خمس نقاط يُحقن في كل الوكلاء بعد ذلك |
-| 1 | وكيل المسودة | ينتج ترجمة أولية للقطعة ملتزمًّٰا بالقواميس والسياق وبأسلوب المستند |
-| 2 | وكيل المراجعة | يقارن المسودة بالنص الأصلي جملةً بجملة ويصحّح الأخطاء والحذف والإضافة واتساق المصطلحات |
-| 3 | وكيل الصياغة الصوتية (الخبير الثقافي) | يضبط التعابير الاصطلاحية والفكاهة وأصوات الشخصيات دون تغيير المعنى |
+| 1 | المحلل | يقرأ كل الفصول قبل الترجمة، ويسجل الشخصيات وجنسها والأماكن والمصطلحات وملخص كل فصل |
+| 2 | مدير التحرير | يكتب ملخص الكتاب ودليل الأسلوب |
+| ✋ | **أنت** | تعتمد الأسماء، ثم فصلًا تجريبيًا، قبل ترجمة الباقي (اختياري) |
+| 3 | المترجم | يترجم ومعه القصة حتى الآن، والأصل والترجمة السابقان، والشخصيات الحاضرة، وتصحيحاتك |
+| 4 | المراجع | يقارن بالأصل جملة بجملة ومعه السياق نفسه، ويسجل أي اسم جديد |
+| 5 | المحرر الأدبي | يحرر الفصل دون رؤية الأصل حتى يُقرأ كأنه كُتب بلغة الهدف |
+| 6 | المدقق الأخير | يقارن الفصل النهائي بالأصل، ويعلّم الأخطاء ويقترح تصحيحها، والقرار لك |
+
+### ما الجديد في 3.0.0
+
+- **ذاكرة للكتاب كله** تصل إلى كل مرحلة، مع مراجعة الأسماء والمصطلحات على الكتاب كله قبل تثبيتها.
+- **اعتماد قبل الترجمة:** الأسماء أولًا، ثم فصل تجريبي.
+- **شاشة Book review** للمراجعة والتعديل، وتقرير جودة.
+- **EPUB** وملف Word بمقاس كتاب يحافظ على العناوين والتنسيق والهوامش والصور.
+- التفاصيل والإصلاحات في [CHANGELOG](CHANGELOG.md).
 
 ### ما الجديد في 2.1.3
 
@@ -56,13 +67,13 @@
 
 | الميزة | التفصيل |
 |---|---|
-| خط أنابيب رباعي المراحل | تحليل أسلوب مرة واحدة + مسودة + مراجعة + صياغة صوتية لكل قطعة |
+| ذاكرة للكتاب | شخصيات ومصطلحات وملخصات ودليل أسلوب محفوظة لكل كتاب وتصل إلى كل مرحلة |
+| شاشة مراجعة | الأصل بجوار الترجمة، مع التعديل وإعادة ترجمة فقرة وتقرير جودة |
+| إخراج للنشر | Word بمقاس 6×9 بوصة مع العناوين والمائل والهوامش والجداول والصور، وEPUB 3 |
 | تشغيل محلي أو سحابي | أي خادم متوافق مع OpenAI (LM Studio وغيره) على `localhost:1234`، أو أي API سحابي متوافق مع OpenAI (OpenAI / OpenRouter / Groq / DeepSeek)، أو Google Gemini بمفتاح API |
-| تقطيع ذكي | قطع بحدود 400 كلمة عند حدود الفقرات والجمل، مع سياق من آخر جملتين للقطعة السابقة |
 | قاموس مُفلتر لكل قطعة | لا تُحقن إلا المصطلحات الموجودة فعلاً في نص القطعة الحالية |
 | تحقّق تلقائي من المخرجات | نسب طول الكلمات، ونسبة الحروف العربية، وكشف أنماط الاعتذار أو تسرّب الوسوم |
 | استرداد متدرّج | إعادة المحاولة بدرجة حرارة أعلى، ثم تقسيم القطعة إلى نصفين عند الفشل المتكرر |
-| استئناف بعد الانقطاع | ملف نقاط استئناف `<الاسم>.progress.jsonl` يحفظ كل قطعة ناجحة مع بصمتها |
 | إخراج Word | مستند `.docx` باتجاه RTL للعربية مع الحفاظ على الفقرات، ونسخة نصية اختيارية |
 | سجل نشاط ودوامات ملفات | سجل مباشر في الواجهة، وملف `app.log` دوّار بحجم 5 ميجابايت × 3 نسخ |
 
@@ -79,10 +90,15 @@ secure-translator-pro-phase3/
 ├── generate_icons.py          # توليد أيقونات التطبيق
 ├── installer.iss              # سكربت Inno Setup
 ├── core/
-│   ├── agents.py              # الوكلاء الأربعة وطبقة الاتصال بالنماذج
-│   ├── engine.py              # التقطيع والتحقّق وإعادة المحاولة والاستئناف وإخراج docx
+│   ├── agents.py              # تعليمات فريق النشر وطبقة الاتصال بالنماذج
+│   ├── engine.py              # مراحل العمل وإعادة المحاولة والاستئناف
+│   ├── book.py                # الفصول والفقرات والمقاطع والترقيم
+│   ├── memory.py              # ما يراه النموذج من ذاكرة الكتاب
+│   ├── project.py             # ملف المشروع لكل كتاب (SQLite)
+│   ├── qa.py                  # فحوص الجودة والتقرير
+│   ├── export.py              # إخراج Word وEPUB وTXT
 │   ├── document.py            # قراءة TXT/MD و DOCX مع الإحصاءات
-│   ├── text_utils.py          # تنظيف المخرجات، عيّنة الأسلوب، التحقق، نقاط الاستئناف
+│   ├── text_utils.py          # تنظيف المخرجات، عيّنة الأسلوب، التحقق
 │   └── logging_helper.py      # سجل دوّار مشترك
 ├── data/
 │   ├── config.py              # إعدادات JSON بتحقّق وكتابة ذرّية
@@ -94,7 +110,7 @@ secure-translator-pro-phase3/
 │   ├── theme.py               # رموز التصميم والخطوط والألوان
 │   ├── strings.py             # كل نصّ ظاهر في الواجهة
 │   ├── components/            # card, button, badge, stat, toast, dialog …
-│   └── tabs/                  # translation, glossary, settings, about
+│   └── tabs/                  # translation, review, glossary, settings, about
 ├── docs/                      # USER_GUIDE.md · ARCHITECTURE.md · DESIGN_SYSTEM.md
 ├── tests/                     # config, database, documents, text, engine, UI smoke
 └── .github/workflows/ci.yml   # فحص الصياغة واختبارات pytest
@@ -141,11 +157,11 @@ python main.py
 
 - **الإدخال:** `.txt` و`.docx` أساسًا، وكذلك `.md` و`.text`.
 - **الحد الأقصى لحجم الملف:** 20 ميجابايت.
-- **الإخراج:** `<الاسم>_translated.docx` (باتجاه RTL للعربية)، ونسخة `.txt` اختيارية.
+- **الإخراج:** `<الاسم>_translated.docx` (باتجاه RTL للعربية)، و`.epub`، ونسخة `.txt` اختيارية. تظهر الهوامش مرقمة في نهاية كل فصل.
 
 ### استئناف التشغيل المنقطع
 
-يُكتب ملف `<الاسم>.progress.jsonl` أثناء الترجمة. عند الإلغاء أو الفشل، شغّل **الملف نفسه** مرة أخرى مع **نفس مجلّد الإخراج** فيُعاد استخدام القطع المكتملة بدل إعادة ترجمتها.
+لكل كتاب مجلد `<الاسم>_<لغة>-<لغة>_project` داخل مجلد الإخراج، يحفظ كل فقرة فور انتهائها. شغّل **الملف نفسه** مرة أخرى، أو اضغط **Continue translation** في Book review. ملفات `.progress.jsonl` من الإصدارات السابقة لا تُستخدم.
 
 ### استكشاف الأخطاء
 
@@ -156,7 +172,7 @@ python main.py
 | `Local LLM Error (401)` | الخادم يتطلب مصادقة | املأ **Password / API key** في لوحة «Local server connection» |
 | `Cloud API key is missing` | لا يوجد مفتاح سحابي | أضف المفتاح أو بدّل إلى المحلي |
 | `Model output was cut off` | تجاوز حدّ الرموز | ارفع `max_tokens` أو سياق النموذج |
-| `Chunk N failed after 3 attempts` | رفض متكرر أو تحقّق فاشل | راجع سجل النشاط وملفات `*.debug.chunk*`، ثم أعد التشغيل للاستئناف |
+| `Paragraph N could not be translated` | رفض متكرر أو تحقّق فاشل | أعد التشغيل، أو اكتب ترجمة الفقرة بنفسك في Book review ثم أكمل |
 
 ملف السجل: `data\logs\app.log` (دوّار، 5 ميجابايت × 3).
 
@@ -174,14 +190,25 @@ python main.py
 
 **Secure Translator Pro** is a desktop application for translating books and long documents between Arabic and English, with French, German and Spanish also supported. Nothing leaves your machine unless you explicitly choose the cloud engine: in local mode the whole pipeline runs against a model server on your own computer.
 
-Translation runs through **four agents**: a single document-level style analysis, then three passes — draft, critique and voice polish — for every chunk:
+The app works like a small publishing house: it reads the whole book first, then translates every passage while remembering what came before.
 
-| Stage | Agent | What it does |
+| Stage | Role | What it does |
 |---|---|---|
-| 0 | Style & Voice Profiler | Runs **once per document** on samples from the beginning, middle and end; returns a five-point style blueprint injected into every later prompt |
-| 1 | Drafting | Produces the first translation, constrained by the glossary, context and the blueprint |
-| 2 | Critic | Compares the draft with the source sentence by sentence and fixes mistranslations, omissions, additions and term drift |
-| 3 | Voice & Idiom Polish | Repairs literal idioms, humour and flat character voices without changing meaning |
+| 1 | Analyst | Reads every chapter before translation starts; records characters and their gender, places, terms and a summary per chapter |
+| 2 | Editorial director | Writes the synopsis and the style guide |
+| ✋ | **You** | Approve the names, then a sample chapter, before the rest is translated (optional) |
+| 3 | Translator | Works with the story so far, the previous source and translation, the people present and your corrections |
+| 4 | Reviser | Compares with the source sentence by sentence, with the same context, and records new names |
+| 5 | Literary editor | Edits the chapter without seeing the source, so it reads as original prose |
+| 6 | Final checker | Compares the finished chapter with the source, flags errors and suggests corrections for you to decide |
+
+### What's new in 3.0.0
+
+- **Memory of the whole book** in every stage, with names and terms checked against the whole book first.
+- **Approval before translation:** the names, then a sample chapter.
+- **Book review page** for reviewing and editing, plus a quality report.
+- **EPUB** and a book-sized Word file that keeps headings, formatting, notes and images.
+- Details and fixes are in the [CHANGELOG](CHANGELOG.md).
 
 ### What's new in 2.1.3
 
@@ -213,14 +240,15 @@ A complete UI rebuild on a shared design system (cards, badges, toasts, styled d
 
 | Feature | Detail |
 |---|---|
-| Four-stage pipeline | One style analysis per document, then draft + critique + voice polish for every chunk |
+| Book memory | Characters, terms, summaries and a style guide are stored per book and reach every stage |
+| Review desk | Source beside translation, with editing, re-translation of a paragraph and a quality report |
+| Print-ready output | 6×9 inch Word with headings, italics, notes, tables and images, plus EPUB 3 |
 | Local or cloud | Any OpenAI-compatible server (LM Studio and similar) at `localhost:1234`, any OpenAI-compatible cloud API (OpenAI, OpenRouter, Groq, DeepSeek), or Google Gemini with an API key |
-| Smart chunking | 400-word target, split at paragraph and sentence boundaries, with context from the previous chunk's last two sentences |
+| Chapter-aware passages | Passages never cross a chapter; paragraphs are numbered so a missing one is detected at once |
 | Per-chunk glossary | Only terms that actually occur in the current chunk are injected into the prompt |
 | Output validation | Word-count ratio ranges, Arabic letter share, refusal/commentary detection and leaked-tag detection |
 | Staged recovery | Retry with higher temperature, then split the chunk in half on repeated failure |
-| Interrupted-run resume | A `.progress.jsonl` checkpoint records every validated chunk with its hash |
-| Word output | `.docx` with RTL alignment for Arabic; optional plain-text `.txt` copy |
+| Interrupted-run resume | Every finished paragraph is stored in the book project; language pairs never mix |
 | Activity log and rotating log | Live UI log plus `app.log` (5 MB × 3 backups) |
 
 ### Architecture
@@ -236,10 +264,15 @@ secure-translator-pro-phase3/
 ├── generate_icons.py          # generates app.ico and app.png
 ├── installer.iss              # Inno Setup script
 ├── core/
-│   ├── agents.py              # four agents + model transport (local HTTP, Gemini)
-│   ├── engine.py              # chunking, validation, retries, resume, docx output
+│   ├── agents.py              # publishing-team prompts + model transport
+│   ├── engine.py              # pipeline stages, retries, resume
+│   ├── book.py                # chapters, paragraphs, passages, numbering
+│   ├── memory.py              # what the model sees of the book memory
+│   ├── project.py             # per-book project store (SQLite)
+│   ├── qa.py                  # quality checks and report
+│   ├── export.py              # Word, EPUB and TXT output
 │   ├── document.py            # TXT/MD and DOCX reading with statistics
-│   ├── text_utils.py          # output cleaning, style sample, validation, checkpoints
+│   ├── text_utils.py          # output cleaning, style sample, validation
 │   └── logging_helper.py      # shared rotating logger
 ├── data/
 │   ├── config.py              # validated, atomically written JSON config
@@ -251,7 +284,7 @@ secure-translator-pro-phase3/
 │   ├── theme.py               # design tokens, fonts, colours
 │   ├── strings.py             # every user-visible string
 │   ├── components/            # card, button, badge, stat, toast, dialog …
-│   └── tabs/                  # translation, glossary, settings, about
+│   └── tabs/                  # translation, review, glossary, settings, about
 ├── docs/                      # USER_GUIDE.md · ARCHITECTURE.md · DESIGN_SYSTEM.md
 ├── tests/                     # config, database, documents, text, engine, UI smoke
 └── .github/workflows/ci.yml   # syntax check + pytest
@@ -298,11 +331,11 @@ All settings live in the **Settings** tab:
 
 - **Input:** `.txt` and `.docx` primarily, plus `.md` and `.text`.
 - **Maximum file size:** 20 MB.
-- **Output:** `<name>_translated.docx` (RTL for Arabic), optional `.txt` copy.
+- **Output:** `<name>_translated.docx` (RTL for Arabic), `.epub`, and an optional `.txt` copy. Footnotes become numbered notes at the end of each chapter.
 
 ### Resuming an interrupted run
 
-A `<name>.progress.jsonl` checkpoint is written during translation. If you cancel or a chunk fails, run the **same file** again with the **same output folder**: completed chunks are reused instead of re-translated.
+Each book has a `<name>_<source>-<target>_project` folder inside the output folder that stores every paragraph as soon as it is finished. Run the **same file** again, or press **Continue translation** in Book review. `.progress.jsonl` files from earlier versions are not used.
 
 ### Troubleshooting
 
@@ -313,7 +346,7 @@ A `<name>.progress.jsonl` checkpoint is written during translation. If you cance
 | `Local LLM Error (401)` | Server requires authentication | Fill in **Password / API key** in the "Local server connection" panel |
 | `Cloud API key is missing` | No cloud key configured | Add the key, or switch to local engine |
 | `Model output was cut off` | Token limit reached | Raise `max_tokens` or context length |
-| `Chunk N failed after 3 attempts` | Repeated refusal or validation failure | Check the activity log and `*.debug.chunk*` files, then run again to resume |
+| `Paragraph N could not be translated` | Repeated refusal or validation failure | Run again, or type its translation in Book review and continue |
 
 Log file: `data\logs\app.log` (rotating, 5 MB × 3).
 

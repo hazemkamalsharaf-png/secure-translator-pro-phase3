@@ -1,63 +1,54 @@
-"""Translation engine: document parsing, chunking, retries and Word output."""
+"""Publishing pipeline: analyse the book → translate and revise → edit → check → export."""
 
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import threading
+from dataclasses import dataclass
 from datetime import datetime
 
-from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.oxml import OxmlElement
-from docx.shared import Pt
-
-from core.agents import AgentOrchestrator, OutputTruncatedError
+from core import qa
+from core.agents import AgentOrchestrator, OutputTruncatedError, TransportError
+from core.book import build_chunks, mark, parse_marked, plain, repair_inline, scene_starts, split_sentences
 from core.document import read_document
+from core.export import write_docx, write_epub, write_txt
 from core.logging_helper import AppLogger
-from core.text_utils import (
-    append_progress,
-    build_style_sample,
-    chunk_hash,
-    load_progress,
-    validate_chunk,
-)
+from core.memory import BookMemory, head_words, is_name, normalize, term_in, whole_word_pattern
+from core.project import BookProject
+from core.text_utils import build_style_sample, strip_markdown, validate_chunk
 from data.database import GlossaryManager
 from paths import database_path
 
 logger = AppLogger.get_instance()
 
-# ── Run constants ───────────────────────────────────────────────────────────
 _MAX_ATTEMPTS = 3            # full passes per chunk (temperature rises on each retry)
-_RETRY_TEMP_STEP = 0.15      # temperature added per retry
-_MAX_SPLIT_DEPTH = 3         # a failing chunk is split in half up to this many times
-_WORDS_PER_CHUNK = 400
+_RETRY_TEMP_STEP = 0.15
+_AUDIT_BATCH = 25            # names per terminology check
+_SAMPLE_MIN_WORDS = 300      # the sample for approval must contain real prose
+
+REVIEW_MEMORY = "memory"     # names and style guide are waiting for approval
+REVIEW_SAMPLE = "sample"     # the sample chapter is waiting for approval
 
 
-def _apply_rtl_to_paragraph(paragraph) -> None:
-    """Configure a python-docx paragraph for Right-to-Left (Arabic) display."""
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    p_pr = paragraph._p.get_or_add_pPr()
-    if p_pr.find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}bidi") is None:
-        p_pr.append(OxmlElement("w:bidi"))
+@dataclass(frozen=True)
+class Sizes:
+    """How much text goes into each kind of request, in words."""
+
+    section: int    # chapter slice for analysis, editing and checking
+    chunk: int      # translated at once
+    edit: int       # edited / checked at once
+    context: int    # previous passage shown with every chunk
 
 
-def _filter_glossary_for_chunk(glossary_manager, all_terms, chunk_text: str) -> str:
-    """Inject only glossary terms that actually occur in this chunk."""
-    if not all_terms:
-        return ""
-    chunk_lower = chunk_text.lower()
-    matched = [term for term in all_terms if term.get("source") and term["source"].lower() in chunk_lower]
-    if not matched:
-        return ""
-    return glossary_manager.format_for_prompt(matched)
+_SIZES = {"local": Sizes(1500, 450, 900, 250), "cloud": Sizes(3000, 900, 1800, 400)}
 
 
-def _tail_context(text: str) -> str:
-    """Last two sentences of a translated chunk, used for continuity."""
-    sentences = re.split(r"(?<=[.!?؟؛])\s+", text)
-    return " ".join(sentences[-2:]) if len(sentences) > 1 else text[-300:]
+def sizes_for(config: dict) -> Sizes:
+    base = _SIZES["cloud" if config.get("engine_mode") == "cloud" else "local"]
+    chunk = int(config.get("chunk_words") or 0) or base.chunk
+    context = int(config.get("context_words") or 0) or base.context
+    return Sizes(base.section, chunk, max(base.edit, chunk), context)
 
 
 def _unique_path(path: str) -> str:
@@ -71,13 +62,156 @@ def _unique_path(path: str) -> str:
     return f"{base} ({index}){extension}"
 
 
+class PassageTranslator:
+    """Translates passages of a project with full book memory.
+
+    Shared by the engine and by "Translate again" on the review page.
+    """
+
+    def __init__(self, project, agent, memory, persona, stop_event, log=None, status=None):
+        self.project = project
+        self.agent = agent
+        self.memory = memory
+        self.persona = persona
+        self.stop_event = stop_event
+        self.log = log or (lambda message: None)
+        self.status = status or (lambda message: None)
+        self.source_lang = project.get("source_lang") or "en"
+        self.target_lang = project.get("target_lang") or "ar"
+
+    # ── Output checks ───────────────────────────────────────────────────────
+    def _align(self, units, raw):
+        """Return ``(texts, issues, reason)``; ``texts`` is None when unusable."""
+        parts = parse_marked(raw, len(units))
+        if parts is None:
+            return None, [], "Paragraphs are missing or merged in the output"
+        texts, issues = [], []
+        for unit, part in zip(units, parts):
+            text, problems = repair_inline(unit.source, strip_markdown(part))
+            if not plain(text) and plain(unit.source):
+                return None, [], "Empty paragraph in the output"
+            found = []
+            if "footnote" in problems:
+                found.append(qa.issue("minor", "footnote", "A note mark was missing and was put at the end"))
+            if unit.kind == "row" and text.count("|") != unit.source.count("|"):
+                return None, [], "Table cells were merged or split"
+            if "formatting" in problems:
+                found.append(qa.issue("minor", "formatting", "Italic or bold was lost"))
+            texts.append(text)
+            issues.append(found)
+        source = "\n".join(plain(unit.source) for unit in units)
+        ok, reason = validate_chunk(source, "\n".join(map(plain, texts)),
+                                    self.source_lang, self.target_lang, aligned="[[" in raw)
+        if ok:
+            for unit, text in zip(units, texts):
+                if unit.words >= 6 and plain(text) == plain(unit.source):
+                    return None, [], "A paragraph was returned untranslated"
+            return texts, issues, ""
+        if len(units) == 1 and "word ratio" in reason:
+            # Length is only a hint; for one paragraph the editor decides.
+            return texts, [issues[0] + [qa.issue("major", "length", reason)]], reason
+        return None, [], reason
+
+    # ── Draft + revision ────────────────────────────────────────────────────
+    def translate(self, units, label, note="") -> tuple[list | None, list, str]:
+        """Return ``(texts, issues, reason)``. Splits the passage when it keeps failing."""
+        packet = self.memory.packet(units)
+        source = mark([unit.source for unit in units])
+        reason, fallback = "unknown", None
+        for attempt in range(_MAX_ATTEMPTS):
+            if self.stop_event.is_set():
+                return None, [], "stopped"
+            self.agent.temperature_offset = _RETRY_TEMP_STEP * attempt
+            suffix = f" (retry {attempt})" if attempt else ""
+            try:
+                self.status(f"{label}: translating{suffix}…")
+                draft_raw = self.agent.run_drafting_agent(source, packet, self.persona, note)
+                draft, draft_issues, reason = self._align(units, draft_raw)
+                if draft is None:
+                    self.log(f"{label}: draft rejected ({reason})")
+                    continue
+                if self.stop_event.is_set():
+                    return None, [], "stopped"
+                self.status(f"{label}: revising against the source…")
+                final, issues, new_terms = draft, draft_issues, []
+                try:
+                    reviewed_raw, new_terms = self.agent.run_review_agent(source, mark(draft), packet, self.persona)
+                    reviewed, review_issues, review_reason = self._align(units, reviewed_raw)
+                    if reviewed is not None:
+                        final, issues, reason = reviewed, review_issues, review_reason
+                    else:
+                        self.log(f"{label}: revision rejected ({review_reason}); keeping the draft")
+                        issues = [found + [qa.issue("minor", "revision", "Not revised against the source")]
+                                  for found in draft_issues]
+                except TransportError:
+                    raise
+                except (OutputTruncatedError, RuntimeError, ValueError) as exc:
+                    self.log(f"{label}: revision unusable ({exc}); keeping the draft")
+                if reason and attempt + 1 < _MAX_ATTEMPTS:   # suspicious length: try once more
+                    fallback = (final, issues)
+                    continue
+                self._learn(units, final, new_terms)
+                return final, issues, ""
+            except TransportError:
+                raise
+            except (OutputTruncatedError, RuntimeError, ValueError) as exc:
+                reason = str(exc)
+                self.log(f"{label}: {reason}")
+            finally:
+                self.agent.temperature_offset = 0.0
+
+        if fallback is not None:
+            return fallback[0], fallback[1], ""
+        if len(units) > 1:
+            middle = self._middle(units)
+            self.log(f"{label}: continuing in two smaller parts")
+            texts, issues = [], []
+            for number, half in enumerate((units[:middle], units[middle:]), 1):
+                part, found, reason = self.translate(half, f"{label}.{number}", note)
+                if part is None:
+                    return None, [], reason
+                # Store at once so the second half sees the first one as context.
+                self.store(half, part, found)
+                texts += part
+                issues += found
+            return texts, issues, ""
+        return None, [], reason
+
+    @staticmethod
+    def _middle(units) -> int:
+        total, running = sum(unit.words for unit in units), 0
+        for index, unit in enumerate(units[:-1], 1):
+            running += unit.words
+            if running >= total / 2:
+                return index
+        return len(units) - 1
+
+    def _learn(self, units, texts, new_terms) -> None:
+        """Remember names met for the first time, if they really occur on both sides."""
+        if not new_terms:
+            return
+        source = normalize(" ".join(unit.source for unit in units))
+        target = normalize(" ".join(texts))
+        added = [f"{s} → {t}" for s, t in new_terms
+                 if term_in(s, source) and term_in(t, target)
+                 and self.project.add_term(s, t, "term", origin="learned")]
+        if added:
+            self.memory.refresh()
+            self.log("Remembered: " + ", ".join(added))
+
+    def store(self, units, texts, issues) -> None:
+        self.project.save_units([
+            (unit.idx, text, found + qa.paragraph_issues(unit.source, text, self.source_lang, self.target_lang))
+            for unit, text, found in zip(units, texts, issues)])
+
+
 class TranslationEngine(threading.Thread):
-    """Runs a complete document translation on a background thread."""
+    """Runs a complete book on a background thread."""
 
     def __init__(self, input_file, output_dir, archive_dir, config_manager,
                  progress_callback, error_callback, completion_callback=None,
                  cancelled_callback=None, log_callback=None,
-                 persona="You are an elite translator."):
+                 persona="You are an elite translator.", approve_first=False, review_callback=None):
         super().__init__(daemon=True)
         self.input_file = input_file
         self.output_dir = output_dir
@@ -88,248 +222,47 @@ class TranslationEngine(threading.Thread):
         self.completion_callback = completion_callback
         self.cancelled_callback = cancelled_callback
         self.log_callback = log_callback
-        self._stop_event = threading.Event()
         self.persona = persona
+        self.approve_first = approve_first
+        self.review_callback = review_callback   # (stage, project_directory)
+        self._stop_event = threading.Event()
+        self._step = 0
+        self._steps = 1
 
     # ── Safe callback helpers ───────────────────────────────────────────────
-    def _progress(self, current, total, status="") -> None:
+    @staticmethod
+    def _call(callback, *values) -> None:
         try:
-            if self.progress_callback:
-                self.progress_callback(current, total, status)
-        except Exception:
-            pass
+            if callback:
+                callback(*values)
+        except Exception:  # noqa: BLE001 - a UI problem must not stop the book
+            logger.exception("Engine callback failed")
+
+    def _status(self, status: str) -> None:
+        self._call(self.progress_callback, self._step, self._steps, status)
+
+    def _advance(self, status: str) -> None:
+        self._step = min(self._steps, self._step + 1)
+        self._status(status)
 
     def _error(self, message: str) -> None:
-        try:
-            if self.error_callback:
-                self.error_callback(message)
-        except Exception:
-            pass
+        self._call(self.error_callback, message)
 
     def _log(self, message: str) -> None:
         logger.info(message)
-        try:
-            if self.log_callback:
-                self.log_callback(message)
-        except Exception:
-            pass
+        self._call(self.log_callback, message)
 
-    # ── Chunking ────────────────────────────────────────────────────────────
-    def _split_long_paragraph(self, paragraph_text: str, words_per_chunk: int = _WORDS_PER_CHUNK):
-        """Split one oversized paragraph at sentence boundaries."""
-        words = paragraph_text.split()
-        if not words:
-            return []
-        chunks = []
-        current_words: list[str] = []
-        for word in words:
-            current_words.append(word)
-            if len(current_words) >= words_per_chunk:
-                split_at = -1
-                for index in range(len(current_words) - 1, -1, -1):
-                    if re.search(r"[.!?؟؛…]", current_words[index]):
-                        split_at = index + 1
-                        break
-                if split_at != -1:
-                    chunks.append(" ".join(current_words[:split_at]))
-                    current_words = current_words[split_at:]
-                else:
-                    chunks.append(" ".join(current_words))
-                    current_words = []
-        if current_words:
-            chunks.append(" ".join(current_words))
-        return chunks
-
-    def _split_into_word_chunks(self, text: str, words_per_chunk: int = _WORDS_PER_CHUNK):
-        """Split text into word-bounded chunks while preserving paragraph breaks."""
-        if not text or not text.strip():
-            return []
-
-        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-        paragraphs = [p.strip() for p in re.split(r"\n+", normalized) if p.strip()]
-        if not paragraphs:
-            return []
-
-        chunks = []
-        current_paragraphs: list[str] = []
-        current_word_count = 0
-
-        for paragraph in paragraphs:
-            paragraph_words = len(paragraph.split())
-            if paragraph_words >= words_per_chunk:
-                if current_paragraphs:
-                    chunks.append("\n\n".join(current_paragraphs))
-                    current_paragraphs, current_word_count = [], 0
-                chunks.extend(self._split_long_paragraph(paragraph, words_per_chunk))
-                continue
-
-            if current_word_count + paragraph_words > words_per_chunk and current_paragraphs:
-                chunks.append("\n\n".join(current_paragraphs))
-                current_paragraphs = [paragraph]
-                current_word_count = paragraph_words
-            else:
-                current_paragraphs.append(paragraph)
-                current_word_count += paragraph_words
-
-        if current_paragraphs:
-            chunks.append("\n\n".join(current_paragraphs))
-        return chunks
-
-    def _split_in_half(self, chunk: str):
-        """Split a chunk at a paragraph boundary, else a sentence boundary."""
-        paragraphs = [p for p in chunk.split("\n\n") if p.strip()]
-        if len(paragraphs) >= 2:
-            total = sum(len(p.split()) for p in paragraphs)
-            accumulated = 0
-            for index, paragraph in enumerate(paragraphs[:-1]):
-                accumulated += len(paragraph.split())
-                if accumulated >= total / 2:
-                    return ["\n\n".join(paragraphs[:index + 1]), "\n\n".join(paragraphs[index + 1:])]
-            return ["\n\n".join(paragraphs[:-1]), paragraphs[-1]]
-        words = chunk.split()
-        if len(words) < 40:
-            return None
-        parts = self._split_long_paragraph(chunk, words_per_chunk=max(20, len(words) // 2))
-        return parts if len(parts) >= 2 else None
-
-    # ── Chunk translation with retry → split fallback ───────────────────────
-    def _dump_debug(self, out_dir, base_name, label, attempt, text, debug_files) -> None:
-        if not text:
-            return
-        try:
-            path = os.path.join(out_dir, f"{base_name}.debug.chunk{label}.attempt{attempt}.txt")
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(text)
-            debug_files.append(path)
-        except OSError:
-            pass
-
-    def _translate_chunk(self, agent, chunk, label, total_chunks, progress_idx, prev_context,
-                         glossary_manager, all_terms, tone_info, target_lang,
-                         out_dir, base_name, debug_files, depth=0):
-        """Translate one chunk → ``(text, "")`` or ``(None, reason)``."""
-        glossary_rules = _filter_glossary_for_chunk(glossary_manager, all_terms, chunk)
-        reason = "unknown"
-
-        for attempt in range(_MAX_ATTEMPTS):
-            if self._stop_event.is_set():
-                return None, "stopped"
-            agent.temperature_offset = _RETRY_TEMP_STEP * attempt
-            suffix = f" (retry {attempt})" if attempt > 0 else ""
-            prefix = f"Chunk {label}/{total_chunks}"
-            try:
-                self._progress(progress_idx, total_chunks, f"{prefix}: drafting{suffix}…")
-                draft = agent.run_drafting_agent(chunk, prev_context, glossary_rules, tone_info, self.persona)
-                if self._stop_event.is_set():
-                    return None, "stopped"
-
-                self._progress(progress_idx, total_chunks, f"{prefix}: critique & verification{suffix}…")
-                criticized = agent.run_critic_agent(
-                    draft, source_text=chunk, glossary_rules=glossary_rules, tone_info=tone_info)
-                if self._stop_event.is_set():
-                    return None, "stopped"
-
-                self._progress(progress_idx, total_chunks, f"{prefix}: voice & idiom polish{suffix}…")
-                final = agent.run_cultural_expert_agent(
-                    criticized, source_text=chunk, glossary_rules=glossary_rules, tone_info=tone_info)
-            except OutputTruncatedError as exc:
-                reason = f"Output truncated: {exc}"
-                logger.warning(f"Chunk {label} attempt {attempt + 1}: {reason}")
-                self._log(f"Chunk {label}: output truncated, retrying")
-                self._dump_debug(out_dir, base_name, label, attempt + 1,
-                                 getattr(exc, "partial", ""), debug_files)
-                continue
-            except RuntimeError as exc:
-                reason = str(exc)
-                logger.warning(f"Chunk {label} attempt {attempt + 1}: {reason}")
-                self._log(f"Chunk {label}: {reason}")
-                continue
-
-            ok, reason = self._validate_chunk(chunk, final, target_lang)
-            if ok:
-                agent.temperature_offset = 0.0
-                return final, ""
-
-            # Stage-level recovery: an earlier stage may be valid even if the last one is not.
-            for name, candidate in (("critic", criticized), ("draft", draft)):
-                if self._validate_chunk(chunk, candidate, target_lang)[0]:
-                    self._log(f"Chunk {label}: recovered a valid result from the {name} stage")
-                    agent.temperature_offset = 0.0
-                    return candidate, ""
-            logger.warning(f"Chunk {label} failed validation on attempt {attempt + 1}: {reason}")
-            self._log(f"Chunk {label}: validation failed ({reason})")
-            self._dump_debug(out_dir, base_name, label, attempt + 1, final, debug_files)
-
-        agent.temperature_offset = 0.0
-
-        if depth < _MAX_SPLIT_DEPTH:
-            halves = self._split_in_half(chunk)
-            if halves:
-                self._log(f"Chunk {label}: splitting into {len(halves)} smaller parts after failure")
-                self._progress(
-                    progress_idx, total_chunks,
-                    f"Chunk {label}/{total_chunks}: failed ({reason[:70]}) — retrying in smaller parts")
-                texts = []
-                context = prev_context
-                for number, half in enumerate(halves, 1):
-                    text, sub_reason = self._translate_chunk(
-                        agent, half, f"{label}.{number}", total_chunks, progress_idx, context,
-                        glossary_manager, all_terms, tone_info, target_lang,
-                        out_dir, base_name, debug_files, depth + 1)
-                    if text is None:
-                        return None, sub_reason
-                    texts.append(text)
-                    context = _tail_context(text)
-                return "\n\n".join(texts), ""
-        return None, reason
-
-    # ── Output ──────────────────────────────────────────────────────────────
-    @staticmethod
-    def _write_docx(parts, output_path, is_rtl, title=None) -> None:
-        """Write translated parts to a Word document (paragraphs preserved)."""
-        document = Document()
-        style = document.styles["Normal"]
-        style.font.name = "IBM Plex Sans Arabic" if is_rtl else "Calibri"
-        style.font.size = Pt(12)
-
-        for part in parts:
-            for line in part.splitlines():
-                cleaned = line.strip()
-                if not cleaned:
-                    continue
-                paragraph = document.add_paragraph(cleaned)
-                if cleaned == "* * *":
-                    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                elif is_rtl:
-                    _apply_rtl_to_paragraph(paragraph)
-
-        try:
-            if title:
-                document.core_properties.title = title
-            document.core_properties.comments = "Translated with Secure Translator Pro"
-        except Exception:
-            pass
-        document.save(output_path)
-
-    @staticmethod
-    def _write_txt(parts, output_path) -> None:
-        with open(output_path, "w", encoding="utf-8") as handle:
-            handle.write("\n\n".join(part.strip() for part in parts if part and part.strip()))
+    def stop(self) -> None:
+        self._stop_event.set()
 
     # ── Main run ────────────────────────────────────────────────────────────
     def run(self) -> None:
-        agent_orchestrator = None
-        progress_path = None
+        agent = project = None
         try:
-            glossary_manager = GlossaryManager(database_path())
-            all_terms = glossary_manager.get_all_terms()
-
-            for directory in (self.output_dir, self.archive_dir):
-                if directory:
-                    os.makedirs(directory, exist_ok=True)
-
-            # ── Read the source (TXT or DOCX) ───────────────────────────────
-            self._progress(0, 1, "Reading the source document…")
+            if self._stop_event.is_set():
+                self._call(self.cancelled_callback, "")
+                return
+            self._status("Reading the source document…")
             try:
                 document = read_document(self.input_file)
             except FileNotFoundError:
@@ -338,192 +271,429 @@ class TranslationEngine(threading.Thread):
             except ValueError as exc:
                 self._error(f"Could not read the document: {exc}")
                 return
-
-            content = document.text
-            self._log(
-                f"Loaded {document.name} ({document.words:,} words, {document.paragraphs:,} paragraphs, "
-                f"encoding: {document.encoding})"
-            )
-
-            chunks = self._split_into_word_chunks(content)
-            total_chunks = len(chunks)
-            if total_chunks == 0:
+            if not document.text.strip():
                 self._error("The source document is empty.")
                 return
+            self._log(f"Loaded {document.name} ({document.words:,} words, {document.paragraphs:,} paragraphs, "
+                      f"encoding: {document.encoding})")
 
-            self._log(f"Split into {total_chunks} chunk(s)")
-            self._progress(0, total_chunks, "Preparing the translation engine…")
-            agent_orchestrator = AgentOrchestrator(self.config_manager, stop_event=self._stop_event)
-            source_lang = (self.config_manager.get("source_lang") or "en").strip().lower()
-            target_lang = (self.config_manager.get("target_lang") or "ar").strip().lower()
-            is_rtl = target_lang == "ar"
+            config = self.config_manager.get_config()
+            sizes = sizes_for(config)
+            out_dir = os.path.abspath(self.output_dir or os.path.dirname(self.input_file))
+            os.makedirs(out_dir, exist_ok=True)
+            name = os.path.splitext(os.path.basename(self.input_file))[0]
+            source_lang = (config.get("source_lang") or "en").strip().lower()
+            target_lang = (config.get("target_lang") or "ar").strip().lower()
 
-            # ── Output / progress locations ────────────────────────────────
-            target_out_dir = self.output_dir if self.output_dir else os.path.dirname(self.input_file)
-            os.makedirs(target_out_dir, exist_ok=True)
-            base_name = os.path.splitext(os.path.basename(self.input_file))[0]
-            output_path = _unique_path(os.path.abspath(os.path.join(target_out_dir, f"{base_name}_translated.docx")))
-            partial_path = os.path.abspath(os.path.join(target_out_dir, f"{base_name}_PARTIAL.docx"))
-            progress_path = os.path.join(target_out_dir, f"{base_name}.progress.jsonl")
+            project = BookProject.open_for(document, out_dir, name, source_lang, target_lang, sizes.section)
+            project.set("persona", self.persona)
+            project.set("source_path", os.path.abspath(self.input_file))
+            counts = project.counts()
+            if counts["done"]:
+                self._log(f"Resuming: {counts['done']}/{counts['total']} paragraph(s) already translated")
 
-            done = load_progress(progress_path)
-            resumed = sum(
-                1 for index, chunk in enumerate(chunks)
-                if done.get(index, {}).get("validated") and done[index].get("hash") == chunk_hash(chunk)
-            )
-            if resumed:
-                self._log(f"Resuming: {resumed}/{total_chunks} chunk(s) already translated")
-                self._progress(resumed, total_chunks, f"Resuming from chunk {resumed + 1}…")
-
-            # ── Stage 0: Style & Voice Profiler (once per document) ────────
-            tone_info = {"instruction": ""}
-            if not self._stop_event.is_set():
-                style_sample = build_style_sample(content)
-                saved_style = done.get(-1)
-                if saved_style and saved_style.get("hash") == chunk_hash(style_sample):
-                    tone_info = {"instruction": saved_style["text"]}
-                    self._log("Reusing the saved style blueprint")
-                else:
-                    try:
-                        self._progress(0, total_chunks, "Analysing document style & narrative voice…")
-                        self._log("Analysing document style & narrative voice…")
-                        blueprint = agent_orchestrator.run_style_profiler_agent(style_sample, self.persona)
-                        tone_info = {"instruction": blueprint}
-                        append_progress(progress_path, -1, style_sample, blueprint, True)
-                        self._log("Style blueprint ready")
-                    except Exception as style_error:  # noqa: BLE001 - profiling is optional
-                        logger.warning(f"Style profiler skipped: {style_error}")
-                        self._log("Style profiler skipped; continuing with the persona only")
-
-            translated_parts: list[str] = []
-            previous_context = ""
-            debug_files: list[str] = []
-            ok_count = 0
-            failure = None
-            current_index = 0
-
-            for index, chunk in enumerate(chunks):
-                if self._stop_event.is_set():
-                    break
-                current_index = index + 1
-
-                record = done.get(index)
-                if record and record.get("validated") and record.get("hash") == chunk_hash(chunk):
-                    translated_parts.append(record["text"])
-                    previous_context = _tail_context(record["text"])
-                    ok_count += 1
-                    self._progress(current_index, total_chunks,
-                                   f"Chunk {current_index}/{total_chunks}: reused from an earlier run")
-                    continue
-
-                self._log(f"Chunk {current_index}/{total_chunks}: translating ({len(chunk.split())} words)")
-                text, reason = self._translate_chunk(
-                    agent_orchestrator, chunk, str(current_index), total_chunks, current_index,
-                    previous_context, glossary_manager, all_terms, tone_info, target_lang,
-                    target_out_dir, base_name, debug_files)
-
-                if text is not None:
-                    ok_count += 1
-                    translated_parts.append(text)
-                    append_progress(progress_path, index, chunk, text, True)
-                    previous_context = _tail_context(text)
-                    self._progress(current_index, total_chunks,
-                                   f"Chunk {current_index}/{total_chunks} complete")
-                    self._log(f"Chunk {current_index}/{total_chunks} complete ({len(text):,} chars)")
-                    continue
-
-                if self._stop_event.is_set():
-                    break
-
-                # Never silently skip a chunk: stop and let the user resume.
-                failure = (current_index, reason)
-                logger.error(f"Chunk {current_index} could not be translated: {reason}")
-                break
-
-            # ── Stopped or failed: keep what we have ────────────────────────
-            if self._stop_event.is_set() or failure:
-                saved_partial = False
-                if ok_count > 0:
-                    self._write_docx(translated_parts, partial_path, is_rtl, title=base_name)
-                    saved_partial = True
-                    self._log(f"Partial document saved: {os.path.basename(partial_path)}")
-                if failure:
-                    note = (
-                        f" Chunk {failure[0]} failed after {_MAX_ATTEMPTS} attempts and splitting. "
-                        f"Reason: {failure[1]}."
-                    )
-                    if saved_partial:
-                        note += (
-                            f" Partial output saved as {os.path.basename(partial_path)}; "
-                            "run the same file again to continue."
-                        )
-                    self._error(note.strip())
-                else:
-                    if self.cancelled_callback:
-                        try:
-                            self.cancelled_callback(partial_path if saved_partial else "")
-                        except Exception:
-                            pass
+            agent = AgentOrchestrator(self.config_manager, stop_event=self._stop_event)
+            finished = self._produce(project, agent, config, sizes)
+            if self._stop_event.is_set():
+                self._save_partial(project, out_dir, name)
                 return
-
-            # ── Finished ───────────────────────────────────────────────────
-            self._write_docx(translated_parts, output_path, is_rtl, title=base_name)
-            text_copy = ""
-            if self.config_manager.get("save_txt_copy"):
-                text_copy = _unique_path(os.path.splitext(output_path)[0] + ".txt")
-                self._write_txt(translated_parts, text_copy)
-
-            for leftover in [partial_path] + debug_files:
-                try:
-                    if os.path.exists(leftover):
-                        os.remove(leftover)
-                except OSError:
-                    pass
-
-            if self.archive_dir:
-                try:
-                    archive_dest = os.path.join(self.archive_dir, os.path.basename(self.input_file))
-                    if os.path.exists(archive_dest):
-                        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                        extension = os.path.splitext(self.input_file)[1] or ".txt"
-                        archive_dest = os.path.join(self.archive_dir, f"{base_name}_{stamp}{extension}")
-                    shutil.move(self.input_file, archive_dest)
-                    self._log(f"Source archived: {archive_dest}")
-                except OSError as exc:
-                    self._log(f"Could not archive the source file: {exc}")
-
-            try:
-                os.remove(progress_path)
-            except OSError:
-                pass
-
-            self._log(f"Translation finished: {os.path.basename(output_path)}")
-            if text_copy:
-                self._log(f"Plain-text copy saved: {os.path.basename(text_copy)}")
-            self._progress(total_chunks, total_chunks,
-                           f"Complete — saved as {os.path.basename(output_path)}")
-            if self.completion_callback:
-                try:
-                    self.completion_callback(output_path)
-                except Exception:
-                    pass
-
+            if finished:
+                self._finish(project, out_dir, name, config)
+        except TransportError as exc:
+            if self._stop_event.is_set():
+                self._save_partial(project, out_dir, name)
+            else:
+                logger.error(f"Model unavailable: {exc}")
+                self._error(f"{exc} Finished work is saved; start the same file again to continue.")
         except Exception as exc:  # noqa: BLE001 - never kill the thread silently
             logger.exception("Engine failed")
             self._error(f"Engine error: {exc}")
         finally:
-            if agent_orchestrator is not None:
-                agent_orchestrator.close()
+            if agent is not None:
+                agent.close()
 
-    def stop(self) -> None:
-        self._stop_event.set()
+    def _produce(self, project, agent, config, sizes) -> bool:
+        """Analysis → translation → editing → checking. False = paused or failed."""
+        house = GlossaryManager(database_path()).get_all_terms()
+        memory = BookMemory(project, house, sizes.context)
+        breaks = scene_starts(project.blocks())
+        sections = project.sections()
+        by_section = {section.idx: project.units(section.idx) for section in sections}
+        edit_on, check_on = bool(config.get("literary_edit")), bool(config.get("final_check"))
 
-    # ── Chunk validation ────────────────────────────────────────────────────
-    def _validate_chunk(self, original_chunk, translated, target_lang=None):
-        """Return ``(is_valid, reason)`` — direction-aware."""
-        source_lang = (self.config_manager.get("source_lang") or "en").strip().lower()
-        target = (target_lang or self.config_manager.get("target_lang") or "ar").strip().lower()
-        return validate_chunk(original_chunk, translated, source_lang, target)
+        chunks = {idx: self._pending_chunks(units, sizes.chunk, breaks) for idx, units in by_section.items()}
+        self._steps = max(1, 1 + sum(not s.analysed for s in sections) + sum(len(c) for c in chunks.values())
+                          + sum((edit_on and not s.edited) + (check_on and not s.verified) for s in sections))
+        self._log(f"{len(sections)} chapter section(s), {sum(len(c) for c in chunks.values())} passage(s) to translate")
+
+        if not self._analyse(project, agent, memory, sections, by_section):
+            return False
+        if self.approve_first and not project.get("memory_approved"):
+            return self._pause(project, REVIEW_MEMORY)
+
+        worker = PassageTranslator(project, agent, memory, self.persona, self._stop_event, self._log, self._status)
+        words_done = 0
+        for position, section in enumerate(sections):
+            label = section.title or f"Part {section.idx + 1}"
+            for number, chunk in enumerate(chunks[section.idx], 1):
+                if self._stop_event.is_set():
+                    return False
+                tag = f"{label[:40]} {number}/{len(chunks[section.idx])}"
+                texts, issues, reason = worker.translate(chunk, tag)
+                if texts is None:
+                    if self._stop_event.is_set():
+                        return False
+                    paragraph = next((u.idx for u in chunk if not project.unit(u.idx).text), chunk[0].idx) + 1
+                    self._error(
+                        f"Paragraph {paragraph} ({label}) could not be translated: {reason}. Finished work is saved. "
+                        "Start the same file again to retry, or type its translation in Book review and continue.")
+                    return False
+                worker.store(chunk, texts, issues)
+                self._advance(f"{tag}: done")
+                self._log(f"{tag}: done ({sum(u.words for u in chunk)} words)")
+            if edit_on and not section.edited:
+                self._edit_section(project, agent, memory, section, sizes)
+            if check_on and not section.verified and not self._stop_event.is_set():
+                self._check_section(project, agent, memory, section, sizes)
+            if self._stop_event.is_set():
+                return False
+            words_done += sum(u.words for u in by_section[section.idx])
+            if (self.approve_first and not project.get("sample_approved") and words_done >= _SAMPLE_MIN_WORDS
+                    and position < len(sections) - 1):
+                return self._pause(project, REVIEW_SAMPLE)
+        return True
+
+    @staticmethod
+    def _pending_chunks(units, target, breaks):
+        chunks, run = [], []
+        for unit in units:
+            if unit.text:
+                if run:
+                    chunks += build_chunks(run, target, breaks)
+                    run = []
+            else:
+                run.append(unit)
+        return chunks + (build_chunks(run, target, breaks) if run else [])
+
+    def _pause(self, project, stage) -> bool:
+        project.set("waiting", stage)
+        self._log("Waiting for your approval in Book review")
+        self._call(self.review_callback, stage, project.directory)
+        return False
+
+    # ── Stage 1: read the whole book ────────────────────────────────────────
+    def _analyse(self, project, agent, memory, sections, by_section) -> bool:
+        pending = [section for section in sections if not section.analysed]
+        for section in pending:
+            if self._stop_event.is_set():
+                return False
+            label = section.title or f"Part {section.idx + 1}"
+            self._status(f"Reading the book: {label}…")
+            text = "\n\n".join(plain(unit.source) for unit in by_section[section.idx])
+            known = "\n".join(BookMemory._describe(term) for term in memory.terms[:200])
+            for attempt in range(2):
+                try:
+                    data = agent.run_analysis_agent(text, section.title, known)
+                except TransportError:
+                    raise
+                except (OutputTruncatedError, RuntimeError, ValueError) as exc:
+                    self._log(f"{label}: analysis attempt {attempt + 1} failed ({exc})")
+                    continue
+                added = self._record(project, data, text)
+                project.update_section(section.idx, summary=data["summary"], analysed=1)
+                self._log(f"{label}: read, {added} name(s)/term(s) recorded")
+                memory.refresh()
+                break
+            else:
+                # Not marked as analysed: a later run tries again.
+                self._log(f"{label}: continuing without a summary")
+            self._advance(f"{label}: read")
+
+        if not project.get("terms_audited") and not self._stop_event.is_set():
+            self._audit_terms(project, agent, by_section)
+        if not project.get("style") and not self._stop_event.is_set():
+            self._status("Writing the synopsis and style guide…")
+            units = [unit for group in by_section.values() for unit in group]
+            sample = build_style_sample("\n".join(plain(unit.source) for unit in units))
+            summaries = "\n".join(f"- {s.title or 'Opening'}: {s.summary}" for s in project.sections() if s.summary)
+            try:
+                synopsis, style = agent.run_brief_agent(summaries, sample, self.persona)
+                project.set("synopsis", synopsis)
+                project.set("style", style)
+                self._log("Synopsis and style guide ready")
+            except TransportError:
+                raise
+            except (OutputTruncatedError, RuntimeError, ValueError) as exc:
+                self._log(f"Style guide skipped: {exc}")
+        memory.refresh()
+        self._advance("Book memory ready")
+        return not self._stop_event.is_set()
+
+    def _audit_terms(self, project, agent, by_section) -> None:
+        """Check every recorded name against the whole book before it becomes binding."""
+        terms = [term for term in project.terms() if not term["locked"]]
+        sentences = [(sentence, normalize(sentence)) for units in by_section.values() for unit in units
+                     for sentence in split_sentences(plain(unit.source))]
+        fixed = removed = 0
+        complete = True
+        for start in range(0, len(terms), _AUDIT_BATCH):
+            batch = terms[start:start + _AUDIT_BATCH]
+            self._status(f"Checking names and terms {start + 1}–{start + len(batch)} of {len(terms)}…")
+            entries = []
+            for term in batch:
+                hits = [i for i, (_s, folded) in enumerate(sentences) if term_in(term["source"], folded, is_name(term))]
+                # Spread over the book; neighbouring sentences show the meaning.
+                chosen = hits if len(hits) <= 4 else [hits[k * (len(hits) - 1) // 3] for k in range(4)]
+                quotes = [head_words(" ".join(s for s, _f in sentences[max(0, i - 1):i + 2]), 60) for i in chosen]
+                entries.append(f"- {term['source']} -> {term['target']} ({term['kind']}; {term['gender'] or 'unknown'}; "
+                               f"{term['note']})\n" + "\n".join(f'    "{quote}"' for quote in quotes))
+            summaries = "\n".join(f"- {s.title or 'Opening'}: {s.summary}" for s in project.sections() if s.summary)
+            result = self._attempt("Book memory", "terminology check",
+                                   lambda: agent.run_term_audit_agent("\n".join(entries), head_words(summaries, 1500)))
+            if result is None:
+                complete = False
+                continue
+            known = {normalize(term["source"]): term for term in batch}
+            for source in result["remove"]:
+                # People and places stay: losing one loses its gender and spelling for the whole book.
+                term = known.get(normalize(source))
+                if term and term["kind"] == "term":
+                    del known[normalize(source)]
+                    project.delete_term(term["id"])
+                    removed += 1
+            for item in result["fix"]:
+                term = known.get(normalize(str(item.get("source") or "")))
+                if not term:
+                    continue
+                target = str(item.get("target") or "").strip() or term["target"]
+                if target != term["target"] and self._clashes(project, term, target):
+                    self._log(f"Kept: {term['source']} → {term['target']} ({target} is already another name)")
+                    continue
+                kind = item.get("kind") if item.get("kind") in ("character", "place", "term") else term["kind"]
+                gender = str(item.get("gender") or "").lower()
+                project.audit_term(term["id"], target=target, kind=kind,
+                                   gender=gender if gender in ("male", "female", "plural") else "",
+                                   note=str(item.get("note") or term["note"]).strip()[:160])
+                fixed += 1
+                if target != term["target"]:
+                    self._log(f"Corrected: {term['source']} → {target} (was {term['target']})")
+                    pattern = whole_word_pattern(term["target"])
+                    for section in project.sections():
+                        summary = pattern.sub(lambda _m: target, section.summary)
+                        if summary != section.summary:
+                            project.update_section(section.idx, summary=summary)
+        if complete:
+            project.set("terms_audited", True)
+        self._log(f"Names and terms checked against the whole book: {fixed} corrected, {removed} removed")
+
+    @staticmethod
+    def _clashes(project, term, target) -> bool:
+        """True when a new rendering would give two different names the same word."""
+        source, folded = normalize(term["source"]), normalize(target)
+        for other in project.terms():
+            if other["id"] == term["id"] or not is_name(other) or not other["target"]:
+                continue
+            if normalize(other["source"]) in source or source in normalize(other["source"]):
+                continue   # "Omar" inside "Omar Salem": the same name, sharing a word is right
+            if term_in(other["target"], folded, True) or term_in(target, normalize(other["target"]), True):
+                return True
+        return False
+
+    @staticmethod
+    def _record(project, data, text) -> int:
+        """Store analysed names, dropping any the model invented."""
+        normalized = normalize(text)
+        added = 0
+        for key, kind in (("characters", "character"), ("places", "place"), ("terms", "term")):
+            for item in data[key]:
+                source, target = str(item.get("source") or "").strip(), str(item.get("target") or "").strip()
+                if not source or not target or len(source.split()) > 8 or not term_in(source, normalized):
+                    continue
+                gender = str(item.get("gender") or "").strip().lower()
+                added += project.add_term(source, target, kind, gender if gender in ("male", "female", "plural") else "",
+                                          str(item.get("note") or "").strip()[:160])
+        return added
+
+    # ── Stage 3: literary edit ──────────────────────────────────────────────
+    def _edit_section(self, project, agent, memory, section, sizes) -> None:
+        label = section.title or f"Part {section.idx + 1}"
+        memory.refresh()
+        changed = rejected = 0
+        complete = True
+        for group in self._windows(project.units(section.idx), sizes.edit):
+            if self._stop_event.is_set():
+                return
+            self._status(f"{label}: literary edit…")
+            parts = self._attempt(label, "literary edit", lambda: self._numbered(agent.run_literary_edit_agent(
+                mark([unit.text for unit in group]), memory.packet(group, for_editor=True), self.persona), len(group)))
+            if parts is None:
+                complete = False
+                continue
+            targets = [term["target"] for term in memory.terms_in(" ".join(unit.source for unit in group))]
+            updates = []
+            for unit, part in zip(group, parts):
+                text, _problems = repair_inline(unit.text, strip_markdown(part))
+                if unit.status == "edited" or text == unit.text:
+                    continue
+                safe, _reason = qa.edit_is_safe(unit.text, text, targets)
+                safe = safe and text.count("|") == unit.text.count("|")
+                if not safe:
+                    rejected += 1
+                    continue
+                updates.append((unit.idx, text, unit.issues))
+                changed += 1
+            project.save_units(updates)
+        if complete:
+            project.update_section(section.idx, edited=1)
+        self._log(f"{label}: literary edit improved {changed} paragraph(s)"
+                  + (f", rejected {rejected} risky change(s)" if rejected else "")
+                  + ("" if complete else "; part of the chapter was left as translated"))
+        self._advance(f"{label}: edited")
+
+    # ── Stage 4: final check against the source ─────────────────────────────
+    def _check_section(self, project, agent, memory, section, sizes) -> None:
+        label = section.title or f"Part {section.idx + 1}"
+        source_lang, target_lang = project.get("source_lang"), project.get("target_lang")
+        suggested = flagged = 0
+        complete = True
+        for group in self._windows(project.units(section.idx), sizes.edit):
+            if self._stop_event.is_set():
+                return
+            self._status(f"{label}: final check…")
+            found = self._attempt(label, "final check", lambda: agent.run_check_agent(
+                mark([unit.source for unit in group]), mark([unit.text for unit in group]), memory.packet(group, False)))
+            if found is None:
+                complete = False
+                continue
+            for item in found:
+                try:
+                    unit = project.unit(group[int(item.get("p")) - 1].idx) if int(item.get("p")) > 0 else None
+                except (TypeError, ValueError, IndexError):
+                    continue
+                note = str(item.get("note") or "").strip()
+                if unit is None or unit.status == "edited" or not note:
+                    continue
+                severity = "major" if str(item.get("severity")).lower() == "major" else "minor"
+                entry = qa.issue(severity, str(item.get("type") or "meaning")[:20], note[:400])
+                fix = str(item.get("fix") or "").strip()
+                if fix:
+                    fix, _problems = repair_inline(unit.source, strip_markdown(fix.split("]]", 1)[-1]
+                                                                              if fix.startswith("[[") else fix))
+                    ok, _reason = validate_chunk(plain(unit.source), plain(fix), source_lang, target_lang, aligned=True)
+                    # Only offered: a checker can misread a correct sentence and reverse it.
+                    if ok and fix != unit.text and 0.6 <= qa.word_ratio(unit.text, fix) <= 1.8:
+                        entry["suggestion"] = fix
+                        suggested += 1
+                project.save_units([(unit.idx, unit.text, unit.issues + [entry])])
+                flagged += 1
+        if complete:
+            project.update_section(section.idx, verified=1)
+        self._log(f"{label}: final check reported {flagged} issue(s), {suggested} with a suggested correction"
+                  + ("" if complete else "; part of the chapter could not be checked"))
+        self._advance(f"{label}: checked")
+
+    def _attempt(self, label, stage, action):
+        """Optional stages retry once and then give way; the translation is already safe."""
+        for attempt in range(2):
+            try:
+                return action()
+            except TransportError:
+                raise
+            except (OutputTruncatedError, RuntimeError, ValueError) as exc:
+                self._log(f"{label}: {stage} attempt {attempt + 1} failed ({exc})")
+        return None
+
+    @staticmethod
+    def _numbered(raw, count) -> list[str]:
+        parts = parse_marked(raw, count) if count == 1 or "[[" in raw else None
+        if parts is None:
+            raise ValueError("paragraphs were merged or lost their numbers")
+        return parts
+
+    @staticmethod
+    def _windows(units, target):
+        return build_chunks([unit for unit in units if unit.text], target)
+
+    # ── Output ──────────────────────────────────────────────────────────────
+    def _save_partial(self, project, out_dir, name) -> None:
+        path = ""
+        if project is not None and project.counts()["done"]:
+            path = os.path.join(out_dir, f"{name}_PARTIAL.docx")
+            write_docx(project, path)
+            self._log(f"Partial document saved: {os.path.basename(path)}")
+        self._call(self.cancelled_callback, path)
+
+    def _finish(self, project, out_dir, name, config) -> None:
+        self._status("Writing the book…")
+        output_path = export_project(project, out_dir, config, self._log)
+        project.set("complete", True)
+        project.set("waiting", "")
+
+        partial = os.path.join(out_dir, f"{name}_PARTIAL.docx")
+        try:
+            if os.path.exists(partial):
+                os.remove(partial)
+        except OSError:
+            pass
+        if self.archive_dir:
+            self._archive_source(name)
+        self._step = self._steps
+        self._log(f"Translation finished: {os.path.basename(output_path)}")
+        self._status(f"Complete — saved as {os.path.basename(output_path)}")
+        self._call(self.completion_callback, output_path)
+
+    def _archive_source(self, name) -> None:
+        try:
+            os.makedirs(self.archive_dir, exist_ok=True)
+            destination = os.path.join(self.archive_dir, os.path.basename(self.input_file))
+            if os.path.exists(destination):
+                extension = os.path.splitext(self.input_file)[1] or ".txt"
+                destination = os.path.join(self.archive_dir, f"{name}_{datetime.now():%Y%m%d_%H%M%S}{extension}")
+            shutil.move(self.input_file, destination)
+            self._log(f"Source archived: {destination}")
+        except OSError as exc:
+            self._log(f"Could not archive the source file: {exc}")
 
 
-__all__ = ["TranslationEngine"]
+def export_project(project, out_dir, config, log=lambda message: None) -> str:
+    """Write every output format and the quality report; returns the Word path."""
+    name = project.get("name") or "book"
+    output_path = _unique_path(os.path.join(out_dir, f"{name}_translated.docx"))
+    base = os.path.splitext(output_path)[0]
+    write_docx(project, output_path)
+    if config.get("export_epub"):
+        write_epub(project, base + ".epub")
+        log(f"EPUB saved: {os.path.basename(base)}.epub")
+    if config.get("save_txt_copy"):
+        write_txt(project, base + ".txt")
+        log(f"Plain-text copy saved: {os.path.basename(base)}.txt")
+    findings = qa.book_findings(project.units(), project.terms())
+    report = os.path.join(project.directory, "quality_report.html")
+    qa.write_report(project, report, findings)
+    counts = project.counts()
+    log(f"Quality report: {counts['flagged']} paragraph(s) to review, {len(findings)} book-wide finding(s)")
+    return output_path
+
+
+def retranslate_unit(project, idx, config_manager, note="", stop_event=None) -> str:
+    """Translate one paragraph again with full context; returns the new text (not saved)."""
+    unit = project.unit(idx)
+    if unit is None:
+        raise ValueError("The paragraph no longer exists.")
+    stop_event = stop_event or threading.Event()
+    agent = AgentOrchestrator(config_manager, stop_event=stop_event)
+    # The project's direction wins over whatever is selected in Settings now.
+    agent.languages = (project.get("source_lang"), project.get("target_lang"))
+    try:
+        memory = BookMemory(project, GlossaryManager(database_path()).get_all_terms(),
+                            sizes_for(config_manager.get_config()).context)
+        worker = PassageTranslator(project, agent, memory, project.get("persona") or "", stop_event)
+        texts, _issues, reason = worker.translate([unit], f"Paragraph {idx + 1}", note)
+    finally:
+        agent.close()
+    if texts is None:
+        raise RuntimeError(reason)
+    return texts[0]
+
+
+__all__ = ["TranslationEngine", "export_project", "retranslate_unit", "REVIEW_MEMORY", "REVIEW_SAMPLE"]

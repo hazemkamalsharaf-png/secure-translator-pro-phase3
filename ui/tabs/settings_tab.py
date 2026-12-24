@@ -124,6 +124,7 @@ class SettingsTab(ctk.CTkFrame):
         self._build_engine_card()
         self._build_local_card()
         self._build_cloud_card()
+        self._build_quality_card()
         self._build_save_bar()
 
         self.bind("<Configure>", self._on_resize, add="+")
@@ -514,6 +515,39 @@ class SettingsTab(ctk.CTkFrame):
         self.cloud_status.pack(side="left", fill="x", expand=True, padx=(12, 0))
         self._apply_provider_ui(self._current_provider)
 
+    def _build_quality_card(self) -> None:
+        card = Card(self.wrapper, t("settings_quality"), t("settings_quality_help"))
+        card.grid(row=6, column=0, sticky="ew", pady=(0, 14))
+
+        self.literary_edit_var = ctk.BooleanVar(value=bool(self.config_manager.get("literary_edit")))
+        self.final_check_var = ctk.BooleanVar(value=bool(self.config_manager.get("final_check")))
+        for key, variable in (("settings_literary_edit", self.literary_edit_var),
+                              ("settings_final_check", self.final_check_var)):
+            ctk.CTkSwitch(card.body_frame, text=t(key), variable=variable, font=theme.ctk_font("body"),
+                          text_color=token_pair("text_secondary"), progress_color=token_pair("primary")
+                          ).pack(anchor="w", pady=(0, 8))
+
+        self.chunk_words_var = ctk.StringVar(value=str(self.config_manager.get("chunk_words") or 0))
+        self.context_words_var = ctk.StringVar(value=str(self.config_manager.get("context_words") or 0))
+        self._row(card, t("settings_chunk_words"), lambda row: self._entry(row, self.chunk_words_var))
+        self._row(card, t("settings_context_words"), lambda row: self._entry(row, self.context_words_var))
+        self._hint(card.body_frame, t("settings_words_help"))
+
+        self._hint(card.body_frame, t("settings_stage_models"))
+        saved = self.config_manager.get("stage_models") or {}
+        self.stage_model_vars = {}
+        for stage in DEFAULT_CONFIG["stage_models"]:
+            variable = ctk.StringVar(value=saved.get(stage) or "")
+            self.stage_model_vars[stage] = variable
+            self._row(card, t(f"settings_stage_{stage}"), lambda row, v=variable: self._entry(row, v))
+
+    def show_languages(self, source: str, target: str) -> None:
+        """Reflect a direction chosen elsewhere without marking the page as changed."""
+        self._loading = True
+        self.lang_src_var.set(_lang_display(source))
+        self.lang_tgt_var.set(_lang_display(target))
+        self._loading = False
+
     def _build_save_bar(self) -> None:
         bar = ctk.CTkFrame(self, fg_color=token_pair("bg"))
         bar.grid(row=1, column=0, sticky="ew", padx=self.MIN_SIDE_PAD, pady=(6, 16))
@@ -795,6 +829,8 @@ class SettingsTab(ctk.CTkFrame):
             self.timeout_var, self.retries_var,
             self.max_tokens_var, self.provider_var, self.cloud_model_var, self.api_key_var,
             self.cloud_url_var, self.cloud_retries_var, self.cloud_max_tokens_var,
+            self.literary_edit_var, self.final_check_var, self.chunk_words_var, self.context_words_var,
+            *self.stage_model_vars.values(),
         ]
         for variable in variables:
             variable.trace_add("write", lambda *_args: self._mark_dirty())
@@ -855,6 +891,11 @@ class SettingsTab(ctk.CTkFrame):
         config["archive_dir"] = self.archive_dir_var.get().strip()
         config["ui_scale"] = FONT_SCALES.get(self.scale_var.get(), 1.0)
         config["theme_mode"] = self.theme_var.get()
+        config["literary_edit"] = bool(self.literary_edit_var.get())
+        config["final_check"] = bool(self.final_check_var.get())
+        config["chunk_words"] = self._to_int(self.chunk_words_var.get(), 0, 0)
+        config["context_words"] = self._to_int(self.context_words_var.get(), 0, 0)
+        config["stage_models"] = {name: v.get().strip() for name, v in self.stage_model_vars.items()}
 
         local = config.get("local_settings") if isinstance(config.get("local_settings"), dict) else {}
         local["base_url"] = self.base_url_var.get().strip() or DEFAULT_CONFIG["local_settings"]["base_url"]

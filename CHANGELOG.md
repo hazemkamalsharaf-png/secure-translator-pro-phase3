@@ -11,6 +11,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 No unreleased changes yet.
 
+## [3.0.0] - 2026-12-24
+
+### Added
+
+- **Book memory.** The whole book is read before translation. Characters with their gender, places,
+  terms, chapter summaries, a synopsis and a style guide are stored per book and reach every stage.
+- **Terminology check**: recorded names and terms are compared with quotations from the whole book before
+  they become binding.
+- **Full context for every stage**: the story so far, the previous source and translation, the people
+  present in the chapter, a preview of what follows and the editor's own corrections. Before, only the
+  draft saw the last two sentences.
+- **Approval workflow**: approve the names, then a sample chapter, before the whole book is translated.
+- **Book review page**: source beside translation, editing, re-translation of one paragraph with a note,
+  flagged paragraphs, name changes applied to finished text, and export.
+- **Literary edit** of each chapter without the source, and a **final check** against it.
+  The checker flags problems and suggests corrections; it never rewrites the text. A quality report lists them.
+- **EPUB 3 export**, and Word output at 6×9 inches that keeps headings, italics, bold, lists, tables,
+  images and footnotes (as notes at the end of each chapter).
+- A different model per stage, and adjustable passage and context sizes.
+
+### Changed
+
+- Progress is stored in a project folder per book and language pair. `.progress.jsonl` files from
+  earlier versions are not used.
+- Passages follow chapters and scenes. Paragraphs are numbered, so a dropped or merged one is detected.
+
+### Fixed
+
+- Changing the language pair and resuming mixed two languages in one document.
+- Glossary terms matched inside other words ("art" in "heart"), and term notes never reached the model.
+- Paragraphs could be cut after abbreviations such as "Mr.".
+- Arabic paragraphs were aligned to the left edge in Word.
+- HTTP 429 from OpenAI-compatible services was not retried, and a rejected key was retried 12 times.
+- The persona reached only the draft and the style analysis.
+- Persona presets showed internal names, and Reset did nothing.
+- The Browse button was cut off, and text-only buttons were blank.
+
 ## [2.1.3] - 2026-12-04
 
 ### Fixed
@@ -224,6 +261,7 @@ Dates are taken from the repository tags. In this repository the `v1.0.1` and `v
 created before the `v1.0.0` tag.
 
 [Unreleased]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/compare/v2.1.3...HEAD
+[3.0.0]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/compare/v2.1.3...master
 [2.1.3]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.3
 [2.1.2]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.2
 [2.1.1]: https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases/tag/v2.1.1

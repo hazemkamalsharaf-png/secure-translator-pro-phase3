@@ -1,15 +1,15 @@
 ; =============================================================================
 ; Secure Translator Pro - Inno Setup Script
 ; =============================================================================
-; Build with: iscc /DMyAppVersion=2.1.3 installer.iss
+; Build with: iscc /DMyAppVersion=3.0.0 installer.iss
 ; Output: output\SecureTranslatorPro_<version>_Setup.exe
 ; =============================================================================
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.1.3"
+  #define MyAppVersion "3.0.0"
 #endif
 #ifndef MyOutputBaseFilename
-  #define MyOutputBaseFilename "SecureTranslatorPro_2.1.3_Setup"
+  #define MyOutputBaseFilename "SecureTranslatorPro_3.0.0_Setup"
 #endif
 
 #define MyAppName "Secure Translator Pro"

@@ -112,7 +112,7 @@ class Card(ctk.CTkFrame):
         kwargs = dict(
             text=text,
             image=image,
-            compound="left" if image else "text",
+            compound="left",
             command=command,
             font=theme.ctk_font("small_bold"),
             fg_color="transparent",

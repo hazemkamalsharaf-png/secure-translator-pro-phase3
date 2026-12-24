@@ -11,7 +11,7 @@ from ui.theme import ThemeManager, token_pair
 theme = ThemeManager.get_instance()
 
 SHORTCUTS = [
-    ("Ctrl + 1 … 4", "shortcut_tabs"),
+    ("Ctrl + 1 … 5", "shortcut_tabs"),
     ("Ctrl + O", "shortcut_browse"),
     ("Ctrl + Enter", "shortcut_start"),
     ("Esc", "shortcut_cancel"),

@@ -22,6 +22,15 @@ DEFAULT_CONFIG: dict = {
     "open_when_done": False,
     "save_txt_copy": False,
     "translator_persona": "",
+    # Publishing workflow
+    "approve_first": True,       # pause to approve names, then a sample chapter
+    "export_epub": True,
+    "literary_edit": True,       # chapter-level edit without looking at the source
+    "final_check": True,         # compare the finished chapter with the source
+    "chunk_words": 0,            # 0 = automatic (depends on the engine)
+    "context_words": 0,          # 0 = automatic
+    # Optional model name per stage; empty = the model of the active engine.
+    "stage_models": {"analysis": "", "draft": "", "review": "", "edit": "", "check": ""},
     "recent_files": [],
     "window_geometry": "",
     "window_maximized": False,
@@ -136,8 +145,18 @@ class ConfigManager:
             value = config.get(key)
             config[key] = value.strip() if isinstance(value, str) else ""
 
-        for key in ("open_when_done", "save_txt_copy", "window_maximized"):
+        for key in ("open_when_done", "save_txt_copy", "window_maximized",
+                    "approve_first", "export_epub", "literary_edit", "final_check"):
             config[key] = bool(config.get(key))
+
+        for key, low, high in (("chunk_words", 150, 3000), ("context_words", 50, 2000)):
+            number = self._as_int(config.get(key), 0, minimum=0, maximum=high)
+            config[key] = max(low, number) if number else 0
+        stages = config.get("stage_models")
+        config["stage_models"] = {
+            name: str(stages.get(name) or "").strip() if isinstance(stages, dict) else ""
+            for name in DEFAULT_CONFIG["stage_models"]
+        }
 
         recent = config.get("recent_files")
         if not isinstance(recent, list):

@@ -11,6 +11,13 @@ LANGUAGES = {"en", "ar", "fr", "de", "es"}
 THEME_MODES = {"light", "dark"}
 ENGINE_MODES = {"local", "cloud"}
 
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+# Shut down by Google: a saved choice is replaced by the default.
+_RETIRED_MODELS = ("gemini-1.0", "gemini-1.5", "gemini-2.0")
+
+# Settings kept in the operating system's credential store.
+_SECRETS = {"local_api_key": "local_settings", "cloud_api_key": "cloud_settings"}
+
 DEFAULT_CONFIG: dict = {
     "engine_mode": "local",
     "theme_mode": "dark",
@@ -45,7 +52,7 @@ DEFAULT_CONFIG: dict = {
     "cloud_settings": {
         "provider": "gemini",
         "base_url": "",
-        "model_name": "gemini-2.5-flash",
+        "model_name": DEFAULT_GEMINI_MODEL,
         "api_key": "",
         "max_retries": 2,
         "max_output_tokens": 0,
@@ -56,11 +63,20 @@ DEFAULT_CONFIG: dict = {
 class ConfigManager:
     """Loads, validates and saves the JSON configuration."""
 
-    def __init__(self, config_path: str):
+    def __init__(self, config_path: str, secret_store=None):
+        """``secret_store`` (see ``data.secret_store``) keeps the API keys out of the JSON file."""
         self.config_path = config_path
+        self._secrets = secret_store
+        self._stored: dict[str, str] = {}       # what the store is known to hold
+        self._unreadable: set[str] = set()      # never overwrite what could not be read
         self._lock = threading.RLock()
         self.defaults = copy.deepcopy(DEFAULT_CONFIG)
         self.config = self.load()
+        plain = {name: self.config[section]["api_key"] for name, section in _SECRETS.items()
+                 if self.config[section]["api_key"]}
+        self._load_secrets()
+        if plain and self._secrets is not None:
+            self.save()   # move keys written by an earlier version out of the file
 
     # ------------------------------------------------------------------
     def load(self) -> dict:
@@ -77,6 +93,35 @@ class ConfigManager:
         except (OSError, ValueError):
             return base
 
+    def _load_secrets(self) -> None:
+        for name, section in _SECRETS.items() if self._secrets is not None else ():
+            try:
+                self._stored[name] = self._secrets.get(name)
+            except Exception:  # noqa: BLE001 - e.g. a locked store
+                self._unreadable.add(name)
+                continue
+            settings = self.config[section]
+            settings["api_key"] = settings["api_key"] or self._stored[name]
+
+    def _without_secrets(self, config: dict) -> dict:
+        """The configuration for the file; a key stays in it only if the store fails."""
+        if self._secrets is None:
+            return config
+        written = copy.deepcopy(config)
+        for name, section in _SECRETS.items():
+            value = config[section]["api_key"]
+            if not value and name in self._unreadable:
+                continue
+            try:
+                if self._stored.get(name) != value:
+                    self._secrets.set(name, value)
+                    self._stored[name] = value
+                    self._unreadable.discard(name)
+                written[section]["api_key"] = ""
+            except Exception:  # noqa: BLE001
+                pass
+        return written
+
     def save(self, new_config: dict | None = None) -> bool:
         """Atomically write the configuration (UTF-8, never a half-written file)."""
         with self._lock:
@@ -87,7 +132,7 @@ class ConfigManager:
             try:
                 os.makedirs(directory, exist_ok=True)
                 with open(temporary, "w", encoding="utf-8") as handle:
-                    json.dump(config, handle, indent=4, ensure_ascii=False)
+                    json.dump(self._without_secrets(config), handle, indent=4, ensure_ascii=False)
                     handle.flush()
                     os.fsync(handle.fileno())
                 os.replace(temporary, self.config_path)
@@ -180,7 +225,9 @@ class ConfigManager:
             cloud = {}
         cloud["provider"] = (cloud.get("provider") or "gemini").strip()
         cloud["base_url"] = (cloud.get("base_url") or "").strip()
-        cloud["model_name"] = (cloud.get("model_name") or "gemini-2.5-flash").strip()
+        cloud["model_name"] = (cloud.get("model_name") or DEFAULT_GEMINI_MODEL).strip()
+        if cloud["model_name"].startswith(_RETIRED_MODELS) and "/" not in cloud["model_name"]:
+            cloud["model_name"] = DEFAULT_GEMINI_MODEL
         cloud["api_key"] = cloud.get("api_key") or ""
         cloud["max_retries"] = self._as_int(cloud.get("max_retries"), 2, minimum=0, maximum=10)
         cloud["max_output_tokens"] = self._as_int(cloud.get("max_output_tokens"), 0, minimum=0)
@@ -207,4 +254,4 @@ class ConfigManager:
         return self.save(config)
 
 
-__all__ = ["ConfigManager", "DEFAULT_CONFIG", "LANGUAGES"]
+__all__ = ["ConfigManager", "DEFAULT_CONFIG", "DEFAULT_GEMINI_MODEL", "LANGUAGES"]

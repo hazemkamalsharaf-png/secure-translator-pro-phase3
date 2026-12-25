@@ -49,6 +49,14 @@ def make_source(path: str) -> None:
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
                 notes.encode(), document.part.package)
     document.part.relate_to(part, RELATIONSHIP_TYPE.FOOTNOTES)
+    row_note = '<w:r %s><w:endnoteReference w:id="3"/></w:r>' % nsdecls("w")
+    table.cell(0, 1).paragraphs[0]._p.append(parse_xml(row_note))
+    endnotes = (f'<w:endnotes {nsdecls("w")}><w:endnote w:id="3"><w:p><w:r><w:t>In years.</w:t></w:r></w:p>'
+                "</w:endnote></w:endnotes>")
+    part = Part(PackURI("/word/endnotes.xml"),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml",
+                endnotes.encode(), document.part.package)
+    document.part.relate_to(part, RELATIONSHIP_TYPE.ENDNOTES)
     document.save(path)
 
 
@@ -68,7 +76,7 @@ class TestExport(unittest.TestCase):
     def test_structure_is_read(self):
         kinds = [block.kind for block in self.document.blocks]
         self.assertEqual(kinds, ["heading", "paragraph", "footnote", "image", "break", "paragraph", "paragraph",
-                                 "row", "heading", "paragraph"])
+                                 "row", "footnote", "heading", "paragraph"])
         self.assertEqual(self.document.blocks[1].text, "He was <i>never</i> there & <gone>.{{fn2}}")
         self.assertEqual(self.document.blocks[5].style, "List Number")
 
@@ -82,7 +90,8 @@ class TestExport(unittest.TestCase):
         self.assertEqual([r.text for r in paragraphs[1].runs if r.font.superscript], ["1"])
         self.assertIn("1. An old saying.", [p.text for p in paragraphs])
         self.assertEqual(len(document.inline_shapes), 1)
-        self.assertEqual(document.tables[0].cell(0, 1).text, "Age")
+        self.assertEqual(document.tables[0].cell(0, 1).text, "Age2")   # with its note number
+        self.assertIn("2. In years.", [p.text for p in paragraphs])
         chapter = next(p for p in paragraphs if p.text == "Chapter Two")
         self.assertTrue(chapter.paragraph_format.page_break_before)
 

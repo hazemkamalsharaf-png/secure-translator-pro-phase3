@@ -78,7 +78,7 @@ interrupted translation.
 1. احصل على مفتاح API من Google AI Studio.
 2. **Settings** ← **Engine** ← **Cloud API (Gemini / OpenAI-compatible)**.
 3. في لوحة **Cloud API connection** اختر **API provider**:
-   - **Google Gemini:** اضغط على المزوّد، واللينك هيتعرض ثابت (`https://generativelanguage.googleapis.com`)؛ الصق المفتاح في **Password / API key** واختر النموذج (`gemini-2.5-flash` أو `gemini-2.5-pro` أو `gemini-2.0-flash`).
+   - **Google Gemini:** اضغط على المزوّد، واللينك هيتعرض ثابت (`https://generativelanguage.googleapis.com`)؛ الصق المفتاح في **Password / API key** واختر النموذج (مثل `gemini-3.8-flash`).
    - **OpenAI-compatible API:** اكتب **Connection link (API URL)** الكامل (مثلاً `https://openrouter.ai/api/v1` أو `https://api.openai.com/v1`)، والصق المفتاح، واكتب **Model** بالاسم اللي المزوّد بيطلبه (مثل `gpt-4o-mini` أو `deepseek-chat`).
 4. اضغط **Test API key**؛ تظهر «API key accepted. Model is reachable.»
 5. اضغط **Save settings**.
@@ -167,7 +167,7 @@ interrupted translation.
 | المستند الجزئي عند الإلغاء أو الفشل | `data\translated\<الاسم>_PARTIAL.docx` |
 | الكتاب الإلكتروني | `data\translated\<الاسم>_translated.epub` |
 | مشروع الكتاب وتقرير الجودة | `data\translated\<الاسم>_<لغة>-<لغة>_project\` |
-| أرشيف الأصل | `data\archived\` |
+| نسخة من الملف الأصلي | `data\archived\` |
 | الإعدادات | `data\config.json` |
 | القاموس | `data\glossary.db` |
 | السجلات | `data\logs\app.log` |
@@ -184,7 +184,7 @@ interrupted translation.
 | `Local LLM Error (401)` | الخادم المحلي يتطلّب مصادقة | املأ **Password / API key** في لوحة **Local server connection** |
 | `LLM request timed out` | النموذج أبطأ من المهلة | ارفع **Timeout** أو استخدم نموذجاً أصغر |
 | `Cloud API key is missing` | لا مفتاح في إعدادات السحابة | أضف المفتاح أو بدّل إلى المحلي |
-| `Cloud translation needs the Gemini SDK` | حزمة Gemini غير مثبَّتة | `pip install google-generativeai` ثم أعد التشغيل |
+| `Cloud translation needs the Gemini SDK` | حزمة Gemini غير مثبَّتة | `pip install google-genai` ثم أعد التشغيل |
 | `Model output was cut off` | تجاوز حدّ الرموز | ارفع **Max output tokens** أو سياق النموذج في LM Studio |
 | `Paragraph N could not be translated` | فشل التحقّق أو رفض النموذج | أعد التشغيل، أو اكتب ترجمتها في Book review ثم أكمل |
 | `model_access_denied` | المفتاح لا يملك صلاحية على هذا النموذج | اختر نموذجًا متاحًا لحسابك في Settings |
@@ -208,7 +208,7 @@ interrupted translation.
 
 - **الوضع المحلي**: لا يغادر النص جهازك؛ الطلبات تذهب إلى `localhost` فقط.
 - **الوضع السحابي**: يُرسل نصّ المستند إلى المزوّد الذي تحدّده (Google Gemini أو خدمة متوافقة مع OpenAI) عبر مفتاحك ورابط الاتصال اللي كتبته.
-- الإعدادات والقواميس والسجلات كلها محلية. مفتاحا API (المحلي الاختياري والسحابي) يُخزَّنان كنصّ عادي في `config.json` داخل مجلّد بياناتك، فلا تشارك هذا الملف.
+- الإعدادات والقواميس والسجلات كلها محلية. مفتاحا API (المحلي الاختياري والسحابي) يُحفظان في Windows Credential Manager. وإن لم يتوفر مخزن مفاتيح على النظام، يُحفظان كنصّ عادي في `config.json`، فلا تشارك هذا الملف حينها.
 
 ---
 
@@ -297,7 +297,7 @@ Each type keeps its own link, key and model when you switch, and both sets are s
 3. In the **Cloud API connection** panel, choose the **API provider**:
    - **Google Gemini:** its endpoint is shown fixed
      (`https://generativelanguage.googleapis.com`); paste the key into **Password / API key** and pick a
-     model (`gemini-2.5-flash`, `gemini-2.5-pro` or `gemini-2.0-flash`).
+     model (for example `gemini-3.8-flash`).
    - **OpenAI-compatible API:** type the full **Connection link (API URL)** (for example
      `https://openrouter.ai/api/v1` or `https://api.openai.com/v1`), paste the key and enter the exact
      **Model** id your provider expects (for example `gpt-4o-mini` or `deepseek-chat`).
@@ -405,7 +405,7 @@ check for speed, change the passage size and choose a different model for each s
 | Partial document on cancel/failure | `data\translated\<name>_PARTIAL.docx` |
 | E-book | `data\translated\<name>_translated.epub` |
 | Book project and quality report | `data\translated\<name>_<source>-<target>_project\` |
-| Archived source | `data\archived\` |
+| Copy of the source | `data\archived\` |
 | Settings | `data\config.json` |
 | Glossary | `data\glossary.db` |
 | Logs | `data\logs\app.log` |
@@ -425,7 +425,7 @@ appear.
 | `Local LLM Error (401)` | The local server requires authentication | Fill **Password / API key** in the **Local server connection** panel |
 | `LLM request timed out` | The model is slower than the timeout | Raise **Timeout** or use a smaller model |
 | `Cloud API key is missing` | No key in the cloud settings | Add the key, or switch to the local engine |
-| `Cloud translation needs the Gemini SDK` | The Gemini package is not installed | `pip install google-generativeai`, then restart |
+| `Cloud translation needs the Gemini SDK` | The Gemini package is not installed | `pip install google-genai`, then restart |
 | `Model output was cut off` | Token limit reached | Raise **Max output tokens** or the model context in LM Studio |
 | `Paragraph N could not be translated` | Validation failed or the model refused | Run again, or type its translation in Book review and continue |
 | `model_access_denied` | The key has no access to that model | Choose a model your account can use in Settings |
@@ -451,4 +451,5 @@ appear.
 - **Cloud mode:** the document text is sent to the provider you configure (Google Gemini, or an
   OpenAI-compatible service at the URL you enter) using your key.
 - Settings, glossaries and logs are all local. Both API keys (the optional local one and the cloud one)
-  are stored as plain text in `config.json` inside your data folder, so do not share that file.
+  are kept in the Windows Credential Manager. On a system without a credential store they are plain text in
+  `config.json` inside your data folder; do not share that file then.

@@ -1,5 +1,7 @@
 """Prompts of the publishing team and the transport to local / cloud models."""
 
+import json
+import queue
 import re
 import threading
 
@@ -8,6 +10,7 @@ import requests
 from core.logging_helper import AppLogger
 from core.memory import ContextPacket
 from core.text_utils import extract_translation, parse_json_object, strip_thinking
+from data.config import DEFAULT_GEMINI_MODEL
 
 logger = AppLogger.get_instance()
 
@@ -32,33 +35,73 @@ class BlockedError(RuntimeError):
     """A safety filter returned no text; a retry or a smaller passage may pass."""
 
 
-_GEMINI_LOAD_ERROR = None
-
-
 def _load_gemini():
-    """Import a Gemini SDK lazily so the app starts without cloud packages.
-
-    Prefers the current ``google-genai`` SDK and falls back to the legacy
-    ``google-generativeai`` package.
-    """
-    global _GEMINI_LOAD_ERROR
+    """Import the Gemini SDK lazily so the app starts without cloud packages."""
     try:
-        from google import genai as new_sdk  # type: ignore
+        from google import genai  # type: ignore
 
-        return "new", new_sdk
-    except Exception:
-        pass
-    try:
-        import google.generativeai as legacy_sdk  # type: ignore
-
-        return "legacy", legacy_sdk
+        return genai
     except Exception as exc:  # noqa: BLE001
-        _GEMINI_LOAD_ERROR = str(exc)
         raise TransportError(
-            "Cloud translation needs the Gemini SDK. Install it with: "
-            "pip install google-generativeai"
+            "Cloud translation needs the Gemini SDK. Install it with: pip install google-genai"
         ) from exc
 
+
+_STOPPED = "Translation stopped by the user."
+
+
+class _StreamedReply:
+    """A finished stream in the shape of an ordinary chat-completions response."""
+
+    def __init__(self, status_code, headers, payload):
+        self.status_code = status_code
+        self.headers = headers
+        self.text = ""
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+def _read_stream(response, stop_event) -> _StreamedReply:
+    """Collect server-sent events; closing early makes the server stop generating."""
+    content, reasoning, finish = [], [], None
+    done = False
+    try:
+        for line in response.iter_lines():
+            if stop_event.is_set():
+                raise TransportError(_STOPPED)
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                done = True
+                break
+            try:
+                event = json.loads(data)
+            except ValueError:
+                continue
+            if event.get("error"):
+                return _StreamedReply(response.status_code, response.headers, {"error": event["error"]})
+            for choice in (event.get("choices") or [])[:1]:
+                delta = choice.get("delta") or choice.get("message") or {}
+                content.append(delta.get("content") or "")
+                reasoning.append(delta.get("reasoning_content") or delta.get("reasoning") or "")
+                finish = choice.get("finish_reason") or finish
+    except requests.exceptions.ChunkedEncodingError as exc:
+        raise requests.exceptions.ConnectionError(str(exc)) from exc
+    except requests.exceptions.ConnectionError as exc:
+        if "timed out" in str(exc).lower():
+            raise requests.exceptions.Timeout(str(exc)) from exc
+        raise
+    finally:
+        response.close()
+    if not done and finish is None:
+        # Half a chapter must never be taken for a whole one.
+        raise requests.exceptions.ConnectionError("The stream ended before the answer was complete")
+    message = {"content": "".join(content), "reasoning_content": "".join(reasoning)}
+    return _StreamedReply(response.status_code, response.headers,
+                          {"choices": [{"message": message, "finish_reason": finish}]})
 
 
 LANG_NAMES = {
@@ -178,7 +221,42 @@ class AgentOrchestrator:
     def _wait(self, seconds):
         """Sleep between retries, but wake up at once when the user stops the run."""
         if self.stop_event.wait(seconds):
-            raise TransportError("Translation stopped by the user.")
+            raise TransportError(_STOPPED)
+
+    def _interruptible(self, action):
+        """Run a blocking request so that Stop takes effect at once."""
+        results: queue.Queue = queue.Queue(1)
+
+        def work():
+            try:
+                results.put((action(), None))
+            except BaseException as exc:  # noqa: BLE001 - re-raised in the caller
+                results.put((None, exc))
+
+        threading.Thread(target=work, daemon=True, name="ModelRequest").start()
+        while True:
+            try:
+                result, error = results.get(timeout=0.2)
+            except queue.Empty:
+                if self.stop_event.is_set():
+                    raise TransportError(_STOPPED) from None
+                continue
+            if error is not None:
+                raise error
+            return result
+
+    def _post(self, url, payload, timeout, headers):
+        """Send a chat request as a stream, so ``timeout`` limits silence and not the whole answer."""
+        def send():
+            response = self.session.post(url, json={**payload, "stream": True}, timeout=timeout,
+                                         headers=headers or None, stream=True)
+            kind = (getattr(response, "headers", None) or {}).get("Content-Type", "")
+            if response.status_code == 200 and "text/event-stream" in kind:
+                return _read_stream(response, self.stop_event)
+            getattr(response, "content", None)   # read the body here, off the caller's thread
+            return response
+
+        return self._interruptible(send)
 
     def _model_for_stage(self, configured):
         stage_models = self.config.get("stage_models") or {}
@@ -195,7 +273,7 @@ class AgentOrchestrator:
     def _call_llm(self, system_prompt, user_prompt, temperature=0.3, stage=""):
         self._stage = stage
         if self.stop_event.is_set():
-            raise TransportError("Translation stopped by the user.")
+            raise TransportError(_STOPPED)
         temperature = min(1.0, temperature + self.temperature_offset)
         if hasattr(self.config_manager, "get_config"):
             self.config = self.config_manager.get_config()
@@ -230,9 +308,8 @@ class AgentOrchestrator:
             ],
             "temperature": temperature,
             "top_p": 0.9,
-            "stream": False,
         }
-        # Hard cap on generated tokens: a 400-word chunk needs ~1,000 output tokens, so 4096 leaves a wide
+        # Hard cap on generated tokens: a 400-word chunk needs ~1,000 output tokens, so this leaves a wide
         # margin while stopping a runaway generation (repetition loop / endless reasoning). Set
         # "max_tokens" in local_settings to change it (0 disables the cap).
         max_tokens = settings.get("max_tokens", 12000)
@@ -245,14 +322,13 @@ class AgentOrchestrator:
         last_error = None
         for attempt in range(max_retries + 1):
             if self.stop_event.is_set():
-                raise TransportError("Translation stopped by the user.")
+                raise TransportError(_STOPPED)
             try:
                 logger.debug(
                     f"LLM request attempt {attempt + 1}/{max_retries + 1} → {url} "
                     f"(model={model}, timeout={timeout}s)"
                 )
-                response = self.session.post(url, json=payload, timeout=timeout,
-                                             headers=request_headers or None)
+                response = self._post(url, payload, timeout, request_headers)
 
                 try:
                     data = response.json()
@@ -300,7 +376,9 @@ class AgentOrchestrator:
             except requests.exceptions.ConnectionError:
                 last_error = "Connection failed — is LM Studio running?"
                 if attempt < max_retries:
+                    # Give a server that is restarting or loading a model time to come back.
                     logger.warning(f"Connection error — retrying ({attempt + 1}/{max_retries})…")
+                    self._wait(3 * (attempt + 1))
                     continue
                 raise TransportError(f"Cannot connect to LLM server: {last_error}. Ensure LM Studio server is running.")
             except OutputTruncatedError:
@@ -340,7 +418,6 @@ class AgentOrchestrator:
             ],
             "temperature": temperature,
             "top_p": 0.9,
-            "stream": False,
         }
         if max_tokens:
             payload["max_tokens"] = max_tokens
@@ -351,10 +428,9 @@ class AgentOrchestrator:
         while attempt < max_retries:
             attempt += 1
             if self.stop_event.is_set():
-                raise TransportError("Translation stopped by the user.")
+                raise TransportError(_STOPPED)
             try:
-                response = self.session.post(url, json=payload, timeout=timeout,
-                                             headers=headers or None)
+                response = self._post(url, payload, timeout, headers)
                 if response.status_code == 429 and rate_limited < _MAX_RATE_LIMIT_WAITS:
                     # Common on free models. Waiting does not use up the normal retries.
                     delay = self._rate_limit_delay(response, rate_limited)
@@ -414,11 +490,13 @@ class AgentOrchestrator:
             except requests.exceptions.ConnectionError:
                 last_error = f"Could not connect to {url}"
                 if attempt < max_retries:
+                    self._wait(3 * (attempt + 1))
                     continue
                 raise TransportError(f"Cloud API connection failed: {last_error}")
             except requests.exceptions.RequestException as exc:
                 last_error = str(exc)
                 if attempt < max_retries:
+                    self._wait(3 * (attempt + 1))
                     continue
                 raise TransportError(f"Cloud API request failed: {last_error}")
             except RuntimeError:
@@ -432,70 +510,42 @@ class AgentOrchestrator:
         if not api_key:
             raise TransportError("Cloud API key is missing. Add it in Settings → Cloud model.")
 
-        model_name = self._model_for_stage(settings.get("model_name") or "gemini-2.5-flash")
+        model_name = self._model_for_stage(settings.get("model_name") or DEFAULT_GEMINI_MODEL)
         max_retries = int(settings.get("max_retries", 2))
         max_output_tokens = int(settings.get("max_output_tokens", 0) or 0)
-        provider = settings.get("provider", "gemini")
-        sdk_kind, sdk = _load_gemini()
-        logger.debug(f"Cloud LLM request (sdk={sdk_kind}, provider={provider}, model={model_name})")
+        timeout = int(settings.get("timeout", 600) or 600)
+        sdk = _load_gemini()
+        logger.debug(f"Cloud LLM request (model={model_name})")
 
-        if sdk_kind == "new":
-            if self._configured_gemini_key != api_key or self._new_client is None:
-                self._new_client = sdk.Client(api_key=api_key)
-                self._configured_gemini_key = api_key
-        else:
-            if self._configured_gemini_key != api_key:
-                sdk.configure(api_key=api_key)
-                self._configured_gemini_key = api_key
+        if self._configured_gemini_key != api_key or self._new_client is None:
+            self._new_client = sdk.Client(api_key=api_key, http_options={"timeout": timeout * 1000})
+            self._configured_gemini_key = api_key
+
+        options = {"system_instruction": system_prompt}
+        generation = re.match(r"gemini-(\d+)", model_name)
+        if not generation or int(generation.group(1)) < 3:
+            # Google advises against lowering the temperature of Gemini 3 and later.
+            options["temperature"] = temperature
+        if max_output_tokens:
+            options["max_output_tokens"] = max_output_tokens
 
         for attempt in range(max_retries + 1):
             if self.stop_event.is_set():
-                raise TransportError("Translation stopped by the user.")
+                raise TransportError(_STOPPED)
             try:
-                if sdk_kind == "new":
-                    from google.genai import types  # type: ignore
-
-                    config = types.GenerateContentConfig(
-                        system_instruction=system_prompt,
-                        temperature=temperature,
-                    )
-                    if max_output_tokens:
-                        config.max_output_tokens = max_output_tokens
-                    response = self._new_client.models.generate_content(
-                        model=model_name, contents=user_prompt, config=config
-                    )
-                    candidates = getattr(response, "candidates", None) or []
-                    if candidates and "MAX_TOKENS" in str(getattr(candidates[0], "finish_reason", "")):
-                        raise OutputTruncatedError("Gemini output was cut off (MAX_TOKENS).")
-                    try:
-                        text = response.text
-                    except Exception as exc:  # blocked or empty candidate
-                        raise BlockedError(
-                            f"Gemini returned no text (blocked by a safety filter or empty): {exc}"
-                        ) from exc
-                else:
-                    try:
-                        model = sdk.GenerativeModel(model_name, system_instruction=system_prompt)
-                        prompt = user_prompt
-                    except TypeError:  # very old SDK without system_instruction
-                        model = sdk.GenerativeModel(model_name)
-                        prompt = f"{system_prompt}\n\n{user_prompt}"
-
-                    generation_config = {"temperature": temperature}
-                    if max_output_tokens:
-                        generation_config["max_output_tokens"] = max_output_tokens
-                    response = model.generate_content(prompt, generation_config=generation_config)
-
-                    candidate = response.candidates[0] if getattr(response, "candidates", None) else None
-                    if candidate is not None and "MAX_TOKENS" in str(getattr(candidate, "finish_reason", "")):
-                        raise OutputTruncatedError("Gemini output was cut off (MAX_TOKENS).")
-                    try:
-                        text = response.text
-                    except ValueError:
-                        feedback = getattr(response, "prompt_feedback", None)
-                        raise BlockedError(
-                            f"Gemini returned no text (blocked by a safety filter or empty). {feedback or ''}"
-                        )
+                response = self._interruptible(lambda: self._new_client.models.generate_content(
+                    model=model_name, contents=user_prompt, config=options))
+                candidates = getattr(response, "candidates", None) or []
+                if candidates and "MAX_TOKENS" in str(getattr(candidates[0], "finish_reason", "")):
+                    raise OutputTruncatedError("Gemini output was cut off (MAX_TOKENS).")
+                try:
+                    text = response.text
+                except Exception as exc:  # noqa: BLE001 - blocked or empty candidate
+                    raise BlockedError(
+                        f"Gemini returned no text (blocked by a safety filter or empty): {exc}") from exc
+                if not (text or "").strip():
+                    feedback = getattr(response, "prompt_feedback", None) or ""
+                    raise BlockedError(f"Gemini returned no text (blocked by a safety filter or empty). {feedback}")
 
                 logger.info(f"Cloud LLM response received (model={model_name})")
                 return (text or "").strip()
@@ -504,8 +554,8 @@ class AgentOrchestrator:
                 raise
             except BlockedError:
                 raise
-            except TransportError as exc:
-                raise TransportError(f"Gemini API error (model={model_name}): {exc}") from exc
+            except TransportError:
+                raise
             except Exception as exc:  # noqa: BLE001 - classify and retry
                 message = str(exc)
                 transient = any(
@@ -521,7 +571,11 @@ class AgentOrchestrator:
                     )
                     self._wait(wait)
                     continue
-                raise TransportError(f"Gemini API error (model={model_name}): {message}")
+                if "404" in message or "NOT_FOUND" in message:
+                    raise TransportError(
+                        f"Gemini model '{model_name}' is not available to this API key. It may have been retired: "
+                        "choose another model in Settings.") from exc
+                raise TransportError(f"Gemini API error (model={model_name}): {message}") from exc
 
     # ── Prompt helpers ──────────────────────────────────────────────────────
     def _system(self, role, packet, persona, rules, contract=_OUTPUT_CONTRACT):

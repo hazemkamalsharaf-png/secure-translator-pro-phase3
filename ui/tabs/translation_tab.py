@@ -11,7 +11,7 @@ from datetime import datetime
 import customtkinter as ctk
 from tkinter import filedialog
 
-from core.document import SUPPORTED_EXTENSIONS, is_supported, read_document
+from core.document import is_supported, read_document
 from core.engine import TranslationEngine
 from paths import archive_dir, open_in_explorer, output_dir
 from ui.components.button import GhostButton, PrimaryButton, SecondaryButton
@@ -297,6 +297,8 @@ class TranslationTab(ctk.CTkFrame):
                 f"{document.paragraphs:,} {t('trans_paragraphs')}"
             )
         )
+        if document.warnings:
+            self._toast.show(t("toast_warning"), "\n".join(document.warnings), "warning")
         self._remember_recent(document.path)
         self._set_idle_status(t("trans_status_ready_hint"))
 
@@ -837,7 +839,7 @@ class TranslationTab(ctk.CTkFrame):
         self.status_badge.set_state("pending", t("trans_status_stopping"))
         self._set_status_text(t("trans_stopping"))
         self.btn_cancel.configure(state="disabled")
-        self._append_log("Stop requested — finishing the current request…")
+        self._append_log("Stop requested — saving finished work…")
         try:
             self._engine.stop()
         except Exception:

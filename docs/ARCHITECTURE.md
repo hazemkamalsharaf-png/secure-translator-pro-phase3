@@ -94,6 +94,8 @@ config.json ──load()──► deep merge over DEFAULT_CONFIG ──validate(
 
 - `DEFAULT_CONFIG` in `data/config.py` is the single schema; unknown keys survive a merge but every
   known key is normalised.
+- API keys: `ConfigManager` takes a `SecretStore` (`data/secret_store.py`, backed by `keyring`). Keys live in
+  memory and in the store; `save()` leaves them out of the JSON file unless the store fails.
 - `load()` never raises: a missing, non-object or invalid JSON file falls back to defaults.
 - `save()` validates a deep copy, writes UTF-8 JSON to `<path>.tmp`, flushes and `fsync`s it, then
   atomically replaces the target. A failed write removes the temporary file and returns `False`; the
@@ -199,10 +201,12 @@ an OpenAI-compatible service is waited out (`Retry-After`, else 5–60 s, up to 
   mandatory terms and the numbered text.
 - **Local transport** — `requests.Session` with keep-alive. The URL is normalised so a base URL
   without `/chat/completions` still works. Payload: `model`, `messages`, `temperature` (capped at
-  1.0 after the retry offset), `top_p: 0.9`, `stream: False`, and `max_tokens` when configured.
+  1.0 after the retry offset), `top_p: 0.9`, `stream: True`, and `max_tokens` when configured.
   When `local_settings.api_key` is non-empty it is sent per request as
   `Authorization: Bearer <token>`; LM Studio ignores the header, but authenticated
-  OpenAI-compatible servers need it. Timeouts and connection errors retry immediately; 5xx
+  OpenAI-compatible servers need it. `_post()` runs the request on a helper thread and joins the
+  streamed events, so Stop takes effect at once and closes the connection; a stream that ends without
+  `[DONE]` or a finish reason is an error. Connection errors retry after `3 * (attempt + 1)` seconds; 5xx
   responses and non-JSON bodies retry after `2 * (attempt + 1)` seconds of backoff.
   `finish_reason == "length"` raises `OutputTruncatedError` with the partial content (plus reasoning
   content when the server returns it).
@@ -211,9 +215,9 @@ an OpenAI-compatible service is waited out (`Retry-After`, else 5–60 s, up to 
   `_call_cloud_openai()`. The latter calls `<base_url>/chat/completions` with
   `Authorization: Bearer <api_key>`, retries timeouts/connection errors/5xx with backoff, explains
   401/403 as a rejected key and turns `finish_reason == "length"` into `OutputTruncatedError`.
-  Gemini's path uses `_load_gemini()`, which imports `google.genai` first and falls back to
-  `google.generativeai`, so no cloud package is imported at startup; the client is cached per API
-  key. The legacy SDK's `MAX_TOKENS` finish reason becomes `OutputTruncatedError`; `429`, `5xx`,
+  Gemini's path uses `_load_gemini()`, which imports `google.genai` on first use, so no cloud package is
+  imported at startup; the client is cached per API
+  key. The `MAX_TOKENS` finish reason becomes `OutputTruncatedError`; `429`, `5xx`,
   `UNAVAILABLE`, `ResourceExhausted` and deadline messages retry with backoff.
 - The orchestrator exposes `close()` to release the HTTP session; the engine calls it in `finally`.
 
@@ -305,7 +309,7 @@ threads and poll a result field with `after(...)`.
 | `recent_files` | list of up to 8 strings | `[]` |
 | `window_geometry` | Tk geometry string | `""` |
 | `local_settings` | object | URL, empty API key, `local-model`, 300 s, 2 retries, 12000 tokens |
-| `cloud_settings` | object | provider `gemini`, empty `base_url`, `gemini-2.5-flash`, empty key, 2 retries, 0 max tokens |
+| `cloud_settings` | object | provider `gemini`, empty `base_url`, `gemini-3.8-flash`, empty key, 2 retries, 0 max tokens |
 
 ### `glossary.db` (SQLite)
 

@@ -40,6 +40,11 @@ class Document:
         return int(self.meta.get("characters") or len(self.text))
 
     @property
+    def warnings(self) -> list[str]:
+        """What the translation will not contain, in words for the user."""
+        return list(self.meta.get("warnings") or [])
+
+    @property
     def paragraphs(self) -> int:
         return int(self.meta.get("paragraphs") or len([p for p in self.text.split("\n") if p.strip()]))
 
@@ -134,25 +139,54 @@ def blocks_from_text(text: str) -> list[Block]:
 
 
 # ── Word → blocks ───────────────────────────────────────────────────────────
+# Containers that Word puts around content. Their text belongs to the book.
+_BLOCK_WRAPPERS = {"sdt", "sdtContent", "customXml", "ins", "moveTo"}
+_INLINE_WRAPPERS = _BLOCK_WRAPPERS | {"hyperlink", "smartTag", "fldSimple", "dir", "bdo"}
+# Text the reader of the document does not see, or that Word generates itself.
+_IGNORED = {"del", "moveFrom", "Fallback"}
+
+
 def _tag(element) -> str:
-    return element.tag.split("}")[-1]
+    return element.tag.split("}")[-1] if isinstance(element.tag, str) else ""
 
 
-def _read_footnotes(document) -> dict[str, str]:
-    """Return ``{id: text}`` for real footnotes (separators are skipped)."""
+def _is_contents_table(element) -> bool:
+    """A generated table of contents: Word rebuilds it from the headings."""
+    return _tag(element) == "sdt" and any(
+        _tag(node) == "docPartGallery" and "Table of Contents" in node.attrib.values()
+        for properties in element if _tag(properties) == "sdtPr" for node in properties.iter())
+
+
+def _is_ignored(element) -> bool:
+    return any(_tag(parent) in _IGNORED or _is_contents_table(parent) for parent in element.iterancestors())
+
+
+def _children(element, wanted: set[str], wrappers: set[str]):
+    """Children of the wanted kinds in reading order, looking inside wrappers."""
+    for child in element:
+        tag = _tag(child)
+        if tag in wanted:
+            yield child
+        elif tag in wrappers and not _is_contents_table(child):
+            yield from _children(child, wanted, wrappers)
+
+
+def _read_notes(document, kind: str, prefix: str) -> dict[str, str]:
+    """Return ``{prefix + id: text}`` for real notes (separators are skipped)."""
     from lxml import etree
 
     for rel in document.part.rels.values():
-        if rel.reltype.endswith("/footnotes") and not rel.is_external:
+        if rel.reltype.endswith(f"/{kind}") and not rel.is_external:
             root = etree.fromstring(rel.target_part.blob, etree.XMLParser(resolve_entities=False))
             notes = {}
             for note in root:
                 attributes = {name.split("}")[-1]: value for name, value in note.attrib.items()}
                 if attributes.get("type") in ("separator", "continuationSeparator", "continuationNotice"):
                     continue
-                text = "".join(node.text or "" for node in note.iter() if _tag(node) == "t").strip()
+                text = "".join(node.text or "" for node in note.iter()
+                               if _tag(node) == "t" and not _is_ignored(node)).strip()
                 if text and attributes.get("id"):
-                    notes[attributes["id"]] = text
+                    notes[prefix + attributes["id"]] = text
             return notes
     return {}
 
@@ -177,30 +211,37 @@ def _list_style(paragraph) -> str:
         return "List Bullet"
 
 
-def _paragraph_markup(paragraph, notes: dict[str, str]) -> tuple[str, list[str]]:
-    """Paragraph text with ``<b>/<i>`` tags and ``{{fnN}}`` markers."""
+def _paragraph_markup(paragraph, notes: dict[str, str], read: set) -> tuple[str, list[str]]:
+    """Paragraph text with ``<b>/<i>`` tags and ``{{fnN}}`` markers.
+
+    Every text element used is added to ``read``, so the caller can tell what was missed.
+    """
     from docx.text.run import Run
 
     pieces: list[list] = []   # [text, bold, italic]
     used: list[str] = []
-    for item in paragraph.iter_inner_content():
-        for run in ([item] if isinstance(item, Run) else item.runs):
-            text = run.text
-            for child in run._r:
-                if _tag(child) == "footnoteReference":
-                    number = next((v for k, v in child.attrib.items() if k.endswith("}id")), "")
-                    if number in notes:
-                        text += f"{{{{fn{number}}}}}"
-                        used.append(number)
-            if not text:
-                continue
-            style = (bool(run.bold), bool(run.italic))
-            if not text.strip() and pieces:
-                style = (pieces[-1][1], pieces[-1][2])
-            if pieces and (pieces[-1][1], pieces[-1][2]) == style:
-                pieces[-1][0] += text
-            else:
-                pieces.append([text, *style])
+    for element in _children(paragraph._p, {"r"}, _INLINE_WRAPPERS):
+        run = Run(element, paragraph)
+        text = run.text
+        for child in element:
+            tag = _tag(child)
+            if tag == "t":
+                read.add(child)
+            elif tag in ("footnoteReference", "endnoteReference"):
+                number = next((v for k, v in child.attrib.items() if k.endswith("}id")), "")
+                number = ("e" if tag == "endnoteReference" else "") + number
+                if number in notes:
+                    text += f"{{{{fn{number}}}}}"
+                    used.append(number)
+        if not text:
+            continue
+        style = (bool(run.bold), bool(run.italic))
+        if not text.strip() and pieces:
+            style = (pieces[-1][1], pieces[-1][2])
+        if pieces and (pieces[-1][1], pieces[-1][2]) == style:
+            pieces[-1][0] += text
+        else:
+            pieces.append([text, *style])
 
     out = ""
     for text, bold, italic in pieces:
@@ -225,20 +266,47 @@ def _heading_level(paragraph) -> int:
     return int(match.group(1)) if match else 0
 
 
-def _read_docx(path: str) -> tuple[list[Block], dict[str, bytes]]:
+def _missed_text(document, read: set) -> list[str]:
+    """Warnings about visible text that is not in the blocks."""
+    from docx.oxml.ns import qn
+
+    warnings = []
+    missed = [node.text.strip() for node in document.element.body.iter(qn("w:t"))
+              if node not in read and (node.text or "").strip() and not _is_ignored(node)]
+    if missed:
+        sample = " ".join(missed)
+        warnings.append(f"{len(sample.split())} word(s) of the document could not be read and will be missing "
+                        f"from the translation: “{sample[:120]}”")
+    for section in document.sections:
+        for part in (section.header, section.footer):
+            if not part.is_linked_to_previous and re.search(
+                    r"[^\W\d_]{2}", " ".join(paragraph.text for paragraph in part.paragraphs)):
+                warnings.append("Page headers and footers are not translated.")
+                return warnings
+    return warnings
+
+
+def _read_docx(path: str) -> tuple[list[Block], dict[str, bytes], list[str]]:
     from docx import Document as DocxDocument
     from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.table import Table
+    from docx.oxml.ns import qn
     from docx.text.paragraph import Paragraph
 
     document = DocxDocument(path)
-    notes = _read_footnotes(document)
+    notes = {**_read_notes(document, "footnotes", ""), **_read_notes(document, "endnotes", "e")}
     blocks: list[Block] = []
     assets: dict[str, bytes] = {}
+    read: set = set()
     table_number = 0
+
+    def add_notes(used) -> None:
+        for number in used:
+            blocks.append(Block("footnote", notes[number], data={"note": number}))
 
     def add_images(paragraph) -> None:
         for drawing in paragraph._p.xpath(".//w:drawing"):
+            if next(drawing.iterancestors(qn("w:p"))) is not paragraph._p:
+                continue   # inside a text box, which is read on its own
             for rel_id in drawing.xpath(".//a:blip/@r:embed"):
                 part = document.part.related_parts.get(rel_id)
                 if part is None:
@@ -248,40 +316,55 @@ def _read_docx(path: str) -> tuple[list[Block], dict[str, bytes]]:
                 extent = drawing.xpath(".//wp:extent/@cx")
                 blocks.append(Block("image", data={"name": name, "cx": int(extent[0]) if extent else 0}))
 
-    # Walk the body in document order so tables keep their position.
-    for child in document.element.body.iterchildren():
-        tag = _tag(child)
-        if tag == "p":
-            paragraph = Paragraph(child, document)
-            text, used = _paragraph_markup(paragraph, notes)
-            add_images(paragraph)
-            if not plain(text) and not used:
-                continue
+    def add_paragraph(element) -> None:
+        paragraph = Paragraph(element, document)
+        text, used = _paragraph_markup(paragraph, notes, read)
+        add_images(paragraph)
+        if plain(text) or used:
             level = _heading_level(paragraph)
             align = {WD_ALIGN_PARAGRAPH.CENTER: "center"}.get(paragraph.alignment, "")
             if is_scene_break(plain(text)):
                 blocks.append(Block("break"))
-                continue
-            if level or looks_like_heading(text):
+            elif level or looks_like_heading(text):
                 blocks.append(Block("heading", re.sub(r"</?[ib]>", "", text), level=level or 1, align=align))
             else:
                 name = paragraph.style.name if paragraph.style is not None else ""
                 style = name if name in ("Quote", "Intense Quote") else _list_style(paragraph)
                 blocks.append(Block("paragraph", text, style=style, align=align))
-            for number in used:
-                blocks.append(Block("footnote", notes[number], data={"note": number}))
-        elif tag == "tbl":
-            table_number += 1
-            for row in Table(child, document).rows:
-                cells, seen = [], set()
-                for cell in row.cells:
-                    if id(cell._tc) in seen:  # merged cells repeat
+            add_notes(used)
+        for box in element.iter(qn("w:txbxContent")):
+            if next(box.iterancestors(qn("w:p"))) is element and not _is_ignored(box):
+                add_content(box)
+
+    def add_table(element) -> None:
+        nonlocal table_number
+        table_number += 1
+        number = table_number
+        for row in _children(element, {"tr"}, _BLOCK_WRAPPERS):
+            cells, used = [], []
+            for cell in _children(row, {"tc"}, _BLOCK_WRAPPERS):
+                parts = []
+                for paragraph in cell.iter(qn("w:p")):
+                    if _is_ignored(paragraph):
                         continue
-                    seen.add(id(cell._tc))
-                    cells.append(re.sub(r"\s+", " ", cell.text).strip().replace("|", "/"))
-                if any(cells):
-                    blocks.append(Block("row", " | ".join(cells), data={"table": table_number}))
-    return blocks, assets
+                    text, references = _paragraph_markup(Paragraph(paragraph, document), notes, read)
+                    parts.append(re.sub(r"</?[ib]>", "", text))
+                    used += references
+                cells.append(re.sub(r"\s+", " ", " ".join(parts)).strip().replace("|", "/"))
+            if any(cells):
+                blocks.append(Block("row", " | ".join(cells), data={"table": number}))
+                add_notes(used)
+
+    def add_content(container) -> None:
+        # In document order, so tables and text boxes keep their position.
+        for child in _children(container, {"p", "tbl"}, _BLOCK_WRAPPERS):
+            if _tag(child) == "p":
+                add_paragraph(child)
+            else:
+                add_table(child)
+
+    add_content(document.element.body)
+    return blocks, assets, _missed_text(document, read)
 
 
 def read_document(path: str) -> Document:
@@ -291,8 +374,9 @@ def read_document(path: str) -> Document:
         raise FileNotFoundError(path)
 
     assets: dict[str, bytes] = {}
+    warnings: list[str] = []
     if extension in DOCX_EXTENSIONS:
-        blocks, assets = _read_docx(path)
+        blocks, assets, warnings = _read_docx(path)
         text = "\n".join(plain(block.text) for block in blocks if block.kind != "image")
         encoding = "docx"
     elif extension in TEXT_EXTENSIONS or extension == "":
@@ -313,6 +397,7 @@ def read_document(path: str) -> Document:
         "encoding": encoding,
         "extension": extension,
         "size": size,
+        "warnings": warnings,
     }
     return Document(path=path, text=text, encoding=encoding, meta=meta, blocks=blocks, assets=assets)
 

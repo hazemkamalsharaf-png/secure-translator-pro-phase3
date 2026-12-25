@@ -28,7 +28,7 @@ class FakeSession:
         self.response = response
         self.calls = []
 
-    def post(self, url, json=None, timeout=None, headers=None):
+    def post(self, url, json=None, timeout=None, headers=None, stream=False):
         self.calls.append({"url": url, "json": json, "timeout": timeout, "headers": headers})
         return self.response
 

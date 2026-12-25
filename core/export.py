@@ -166,10 +166,10 @@ def write_docx(project, path: str) -> None:
             finish(paragraph)
 
     for block, text in items:
-        if block.kind != "row":
-            table = None
         if block.kind == "footnote":
             continue
+        if block.kind != "row":
+            table = None
         if block.kind == "image":
             data = project.asset(block.data.get("name", ""))
             if data:
@@ -196,7 +196,7 @@ def write_docx(project, path: str) -> None:
                         "w:jc", "w:tblCellSpacing", "w:tblInd", "w:tblBorders", "w:shd", "w:tblLayout",
                         "w:tblCellMar", "w:tblLook")
             for cell, value in zip(table[1].add_row().cells, cells):
-                _add_runs(cell.paragraphs[0], value, rtl)
+                _add_runs(cell.paragraphs[0], value, rtl, notes)
                 finish(cell.paragraphs[0])
             after_opening = True
         elif block.kind == "heading":

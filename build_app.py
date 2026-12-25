@@ -134,6 +134,9 @@ def build(clean_first: bool = True) -> str:
         "--collect-all", "customtkinter",
         "--add-data", add_data,
         "--hidden-import", "PIL._tkinter_finder",
+        # keyring finds its backends through package metadata.
+        "--collect-submodules", "keyring.backends",
+        "--copy-metadata", "keyring",
     ]
     for module in EXCLUDED_MODULES:
         command += ["--exclude-module", module]

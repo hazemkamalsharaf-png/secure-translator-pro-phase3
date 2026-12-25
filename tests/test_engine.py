@@ -96,7 +96,7 @@ class TestTranslationEngine(unittest.TestCase):
         )
         return engine, events
 
-    def test_successful_run_creates_docx_and_archives_source(self):
+    def test_successful_run_creates_docx_and_copies_source(self):
         self._write_source()
         engine, events = self._engine()
         engine.run()
@@ -106,8 +106,10 @@ class TestTranslationEngine(unittest.TestCase):
         output_path = events["complete"][0]
         self.assertTrue(os.path.exists(output_path))
         self.assertTrue(output_path.endswith("_translated.docx"))
-        self.assertFalse(os.path.exists(self.source))
+        self.assertTrue(os.path.exists(self.source))   # the user's file is never moved
         self.assertEqual(os.listdir(self.archive), ["book.txt"])
+        engine._archive_source("book")
+        self.assertEqual(os.listdir(self.archive), ["book.txt"])   # no second identical copy
         self.assertTrue(any("Translation finished" in line for line in events["logs"]))
         self.assertTrue(events["progress"])
 
@@ -271,6 +273,23 @@ class TestTranslationEngine(unittest.TestCase):
         report = os.path.join(self._project().directory, "quality_report.html")
         with open(report, encoding="utf-8") as handle:
             self.assertIn("wrong", handle.read())
+
+    def test_repeating_a_partial_check_does_not_repeat_its_notes(self):
+        class Unsteady(FakeAgent):
+            def run_check_agent(self, source, translation, packet=None):
+                self.calls.append(("check", packet, source))
+                if FakeAgent.count("check") in (2, 3):   # both attempts of the second part
+                    raise ValueError("invalid JSON")
+                return [{"p": 1, "severity": "minor", "type": "meaning", "note": f"n{FakeAgent.count('check')}"}]
+
+        engine_module.AgentOrchestrator = Unsteady
+        self._write_book(chapters=1, paragraphs=30)
+        for _run in range(2):
+            engine, events = self._engine()
+            engine.run()
+            self.assertEqual(events["errors"], [])
+        notes = [[i for i in unit.issues if i.get("origin") == "check"] for unit in self._project().units()]
+        self.assertEqual(max(map(len, notes)), 1)
 
     def test_names_are_checked_against_the_whole_book_before_use(self):
         class Auditor(FakeAgent):

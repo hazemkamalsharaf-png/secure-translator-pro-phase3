@@ -1,6 +1,6 @@
 # Secure Translator Pro
 
-[![Version](https://img.shields.io/badge/version-3.0.0-4f46e5.svg)](https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases)
+[![Version](https://img.shields.io/badge/version-3.1.0-4f46e5.svg)](https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3/releases)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(64--bit)-lightgrey.svg)]()
@@ -9,7 +9,7 @@
 > A private desktop studio for long-form literary translation, with a publishing team that remembers the whole book, over a local or cloud model.
 
 - **المستودع / Repository:** <https://github.com/hazemkamalsharaf-png/secure-translator-pro-phase3>
-- **الإصدار / Version:** `v3.0.0`
+- **الإصدار / Version:** `v3.1.0`
 - **الترخيص / License:** MIT (© 2026 Hazem Kamal Sharaf)
 - **التوثيق / Docs:** [دليل المستخدم](docs/USER_GUIDE.md) · [User guide](docs/USER_GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md)
 
@@ -33,6 +33,14 @@
 | 5 | المحرر الأدبي | يحرر الفصل دون رؤية الأصل حتى يُقرأ كأنه كُتب بلغة الهدف |
 | 6 | المدقق الأخير | يقارن الفصل النهائي بالأصل، ويعلّم الأخطاء ويقترح تصحيحها، والقرار لك |
 
+### ما الجديد في 3.1.0
+
+- **نص كامل من ملفات Word:** قراءة عناصر التحكم، والإضافات المتتبَّعة، ومربعات النص، والهوامش الختامية، مع تحذير إذا تعذّرت قراءة أي نص.
+- **إيقاف فوري** دون انتظار انتهاء الطلب الحالي.
+- **مفاتيح API** تُحفظ في Windows Credential Manager.
+- **Gemini** بالحزمة الحالية `google-genai`. بعد التحديث شغّل `pip install -r requirements.txt`.
+- الملف الأصلي يبقى مكانه، وتُنسخ منه نسخة إلى الأرشيف.
+
 ### ما الجديد في 3.0.0
 
 - **ذاكرة للكتاب كله** تصل إلى كل مرحلة، مع مراجعة الأسماء والمصطلحات على الكتاب كله قبل تثبيتها.
@@ -40,28 +48,6 @@
 - **شاشة Book review** للمراجعة والتعديل، وتقرير جودة.
 - **EPUB** وملف Word بمقاس كتاب يحافظ على العناوين والتنسيق والهوامش والصور.
 - التفاصيل والإصلاحات في [CHANGELOG](CHANGELOG.md).
-
-### ما الجديد في 2.1.3
-
-- **إصلاح اختفاء حقول الاتصال:** حقول **API provider** و**Connection link (API URL)** و**Model** و**Password / API key** كانت بتترسم كأبناء لبطاقة الإعدادات وبتتحط جوه صف تاني، فكانت بتختفي على بعض إعدادات التكبير/الشاشة. اتصلح parenting خلاص، وكل حقل بقى جوه صفه مباشرة بنفس ستايل حقول Retries وMax output tokens.
-- اتأكدنا إن الحقول الأربعة ظاهرة وقابلة للكتابة، و**Save settings** و**Test API key** بيقروا منها مباشرة.
-
-### ما الجديد في 2.1.2
-
-- **إضافة API يدوي بالكامل:** في نوع الاتصال السحابي بقى عندك اختيار **API provider** بين **Google Gemini** و**OpenAI-compatible API**. لو اخترت OpenAI-compatible بتكتب بنفسك:
-  - **Connection link (API URL)** — لينك الـ API الكامل، مثال `https://openrouter.ai/api/v1` أو `https://api.openai.com/v1`.
-  - **Password / API key** — مفتاح المزوّد.
-  - **Model** — اسم الموديل بالظبط زي ما المزوّد بيطلبه.
-- مفيش endpoint ثابت لجوجل؛Endpoint جوجل بيظهر فقط لما تختار Gemini، وأي مزوّد متوافق مع OpenAI (OpenRouter، Groq، DeepSeek، Together…) بيشتغل بنفس الحقول.
-- باقي إصلاح 2.1.1: حقول الاتصال بتظهر تحت نوع الاتصال مباشرة، من غير Scroll.
-
-### ما الجديد في 2.1.1
-
-- إصلاح تبويب الإعدادات بترتيب البطاقات وإظهار لوحة الاتصال المختارة فقط، مع حفظ قيم كل نوع عند التبديل.
-
-### ما الجديد في 2.1.0
-
-إعادة بناء كاملة للواجهة على نظام تصميم موحد مع بطاقات وشارات وإشعارات ومربّعات حوار منسّقة، وتحسينات جوهرية في المحرّك (استئناف ذكي، تقطيع عند حدود الفقرات والجمل، قاموس مُفلتر لكل قطعة)، وتقليل حجم المثبّت من 1.4 غيغابايت إلى ~40 ميجابايت.
 
 ### الميزات الأساسية
 
@@ -143,8 +129,8 @@ python main.py
 | مفتاح API المحلي (اختياري) | فارغ | لالخوادم التي تتطلب مصادقة؛ LM Studio لا يحتاجه |
 | مهلة الطلب / إعادة المحاولة | 300 ثانية / 2 | بين 5–3600 ثانية، و0–10 مرات |
 | حدّ رموز الإخراج | 12000 | `0` يلغي الحدّ |
-| مزوّد السحابة / النموذج | `gemini` / `gemini-2.5-flash` | أو `gemini-2.5-pro`، `gemini-2.0-flash` |
-| مفتاح السحابة / الباسورد | فارغ | يُخزَّن محلياً في `config.json` ويُرسل للمزوّد الذي تحدّده فقط |
+| مزوّد السحابة / النموذج | `gemini` / `gemini-3.8-flash` | أو أي نموذج متاح لمفتاحك |
+| مفتاح السحابة / الباسورد | فارغ | يُحفظ في Windows Credential Manager ويُرسل للمزوّد الذي تحدّده فقط |
 | اللغة المصدر / الهدف | `en` → `ar` | خمس لغات: `en`, `ar`, `fr`, `de`, `es` |
 
 **إعداد LM Studio:** شغّل الخادم المحلي ← Settings ← المحرّك = Local ← "Detect models" ← "Test connection".
@@ -202,6 +188,14 @@ The app works like a small publishing house: it reads the whole book first, then
 | 5 | Literary editor | Edits the chapter without seeing the source, so it reads as original prose |
 | 6 | Final checker | Compares the finished chapter with the source, flags errors and suggests corrections for you to decide |
 
+### What's new in 3.1.0
+
+- **The whole Word file is read:** content controls, tracked insertions, text boxes and endnotes, with a warning when any text cannot be read.
+- **Stop works at once** instead of waiting for the current request.
+- **API keys** are kept in the Windows Credential Manager.
+- **Gemini** uses the current `google-genai` package. Run `pip install -r requirements.txt` after updating.
+- Your source file stays where it is; a copy goes to the archive.
+
 ### What's new in 3.0.0
 
 - **Memory of the whole book** in every stage, with names and terms checked against the whole book first.
@@ -209,32 +203,6 @@ The app works like a small publishing house: it reads the whole book first, then
 - **Book review page** for reviewing and editing, plus a quality report.
 - **EPUB** and a book-sized Word file that keeps headings, formatting, notes and images.
 - Details and fixes are in the [CHANGELOG](CHANGELOG.md).
-
-### What's new in 2.1.3
-
-- **Fixed invisible connection inputs:** the **API provider**, **Connection link (API URL)**, **Model**
-  and **Password / API key** widgets were created under the card body but packed into a sibling row,
-  which made them disappear on some DPI/screen setups. They are now created inside their row and use
-  the same styling as the working Retries and Max output tokens fields.
-- Verified that all four widgets are mapped and editable, and that **Save settings** / **Test API key**
-  read directly from them.
-
-### What's new in 2.1.2
-
-- **Manual cloud API support:** the cloud connection now has an **API provider** choice between **Google Gemini** and **OpenAI-compatible API**. For OpenAI-compatible services you type the details yourself:
-  - **Connection link (API URL)** — the full API URL, e.g. `https://openrouter.ai/api/v1` or `https://api.openai.com/v1`.
-  - **Password / API key** — your provider key.
-  - **Model** — the exact model id your provider expects.
-- No fixed Google endpoint: Gemini's endpoint is used only when Gemini is selected, and any OpenAI-compatible provider (OpenRouter, Groq, DeepSeek, Together…) works through the same fields.
-- Keeps the 2.1.1 fix: connection fields appear directly under the selected connection type, without scrolling.
-
-### What's new in 2.1.1
-
-- Settings reordered so the selected connection panel appears first and only that panel is shown; each engine keeps its values when switching.
-
-### What's new in 2.1.0
-
-A complete UI rebuild on a shared design system (cards, badges, toasts, styled dialogs), plus engine improvements — smart resume, paragraph-aware chunking, per-chunk glossary filtering — and the installer shrank from 1.4 GB to ~40 MB.
 
 ### Key features
 
@@ -317,8 +285,8 @@ All settings live in the **Settings** tab:
 | Password / API key (local) | empty | For authenticated servers; LM Studio does not need it |
 | Timeout / Retries | 300 s / 2 | 5–3600 seconds, 0–10 retries |
 | Max output tokens | 12000 | `0` disables the cap |
-| Cloud provider / model | `gemini` / `gemini-2.5-flash` | or `openai` with any URL/model your provider gives you |
-| Cloud password / API key | empty | stored locally and sent only to the provider you configure |
+| Cloud provider / model | `gemini` / `gemini-3.8-flash` | or `openai` with any URL/model your provider gives you |
+| Cloud password / API key | empty | kept in the Windows Credential Manager and sent only to the provider you configure |
 | Source / target language | `en` → `ar` | five languages: `en`, `ar`, `fr`, `de`, `es` |
 
 **LM Studio:** Start the local server ← Settings ← Engine = Local ← "Detect models" ← "Test connection".

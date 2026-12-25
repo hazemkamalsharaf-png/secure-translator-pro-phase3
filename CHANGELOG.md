@@ -11,6 +11,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 No unreleased changes yet.
 
+## [3.1.0] - 2026-12-25
+
+### Added
+
+- Endnotes, notes inside tables, and text boxes of Word files are read and translated.
+- A warning when a document holds text that cannot be read, or page headers and footers.
+- API keys are kept in the Windows Credential Manager. Keys already in `config.json` move there on the
+  first start; the file is still used on systems without a credential store.
+
+### Changed
+
+- Gemini uses the current `google-genai` SDK; the retired `google-generativeai` package is no longer used.
+  Run `pip install -r requirements.txt` after updating.
+- The default Gemini model is `gemini-3.8-flash`. A saved 1.x or 2.0 model, which Google has shut down, is
+  replaced by it; other choices are kept. Gemini 3 and later run at their default temperature.
+- Answers are streamed. **Timeout** now limits how long the model may stay silent, not the whole answer.
+- The source file is copied to the archive folder instead of being moved.
+
+### Fixed
+
+- **Text missing from the translation without notice:** content controls and tracked insertions in Word files
+  were skipped. Generated tables of contents are left out on purpose.
+- Stop waited for the current request, which could take minutes. It now takes effect at once, and the local
+  server is disconnected so that it stops generating.
+- All retries were used up at once when the model server was not reachable.
+- An answer whose connection broke half-way is retried and never accepted as complete.
+- Repeating a partly failed final check listed its notes twice.
+
 ## [3.0.0] - 2026-12-24
 
 ### Added

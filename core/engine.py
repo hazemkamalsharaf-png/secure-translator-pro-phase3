@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import filecmp
 import os
 import shutil
 import threading
@@ -276,6 +277,9 @@ class TranslationEngine(threading.Thread):
                 return
             self._log(f"Loaded {document.name} ({document.words:,} words, {document.paragraphs:,} paragraphs, "
                       f"encoding: {document.encoding})")
+
+            for warning in document.warnings:
+                self._log(f"Warning: {warning}")
 
             config = self.config_manager.get_config()
             sizes = sizes_for(config)
@@ -565,6 +569,11 @@ class TranslationEngine(threading.Thread):
             if found is None:
                 complete = False
                 continue
+            # A chapter that was only partly checked is checked again: replace, never repeat.
+            for unit in map(project.unit, [unit.idx for unit in group]):
+                kept = [entry for entry in unit.issues if entry.get("origin") != "check"]
+                if len(kept) != len(unit.issues):
+                    project.set_issues(unit.idx, kept)
             for item in found:
                 try:
                     unit = project.unit(group[int(item.get("p")) - 1].idx) if int(item.get("p")) > 0 else None
@@ -574,7 +583,8 @@ class TranslationEngine(threading.Thread):
                 if unit is None or unit.status == "edited" or not note:
                     continue
                 severity = "major" if str(item.get("severity")).lower() == "major" else "minor"
-                entry = qa.issue(severity, str(item.get("type") or "meaning")[:20], note[:400])
+                entry = qa.issue(severity, str(item.get("type") or "meaning")[:20], note[:400],
+                                 origin="check")
                 fix = str(item.get("fix") or "").strip()
                 if fix:
                     fix, _problems = repair_inline(unit.source, strip_markdown(fix.split("]]", 1)[-1]
@@ -644,13 +654,16 @@ class TranslationEngine(threading.Thread):
 
     def _archive_source(self, name) -> None:
         try:
+            # A copy: the user's own file stays where it is.
             os.makedirs(self.archive_dir, exist_ok=True)
             destination = os.path.join(self.archive_dir, os.path.basename(self.input_file))
             if os.path.exists(destination):
+                if filecmp.cmp(self.input_file, destination, shallow=False):
+                    return
                 extension = os.path.splitext(self.input_file)[1] or ".txt"
                 destination = os.path.join(self.archive_dir, f"{name}_{datetime.now():%Y%m%d_%H%M%S}{extension}")
-            shutil.move(self.input_file, destination)
-            self._log(f"Source archived: {destination}")
+            shutil.copy2(self.input_file, destination)
+            self._log(f"Source copied to the archive: {destination}")
         except OSError as exc:
             self._log(f"Could not archive the source file: {exc}")
 

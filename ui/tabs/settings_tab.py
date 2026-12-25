@@ -10,7 +10,7 @@ import urllib.request
 import customtkinter as ctk
 from tkinter import filedialog
 
-from data.config import DEFAULT_CONFIG
+from data.config import DEFAULT_CONFIG, DEFAULT_GEMINI_MODEL
 from paths import archive_dir, data_dir, open_in_explorer, output_dir
 from ui.components.button import GhostButton, PrimaryButton, SecondaryButton
 from ui.components.card import Card
@@ -25,13 +25,12 @@ from ui.theme import (
     sync_appearance,
     token_pair,
 )
-from version import APP_VERSION
 
 theme = ThemeManager.get_instance()
 
 LANGUAGES = {"en": "English", "ar": "Arabic", "fr": "French", "de": "German", "es": "Spanish"}
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com"
-CLOUD_MODELS = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+CLOUD_MODELS = [DEFAULT_GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"]
 OPENAI_MODELS = ["gpt-4o-mini", "gpt-4o", "o3-mini", "deepseek-chat", "openrouter/auto"]
 FONT_SCALES = {"Compact": 0.92, "Default": 1.0, "Large": 1.12}
 SCALE_LABELS = {value: label for label, value in FONT_SCALES.items()}
@@ -781,13 +780,8 @@ class SettingsTab(ctk.CTkFrame):
                 try:
                     from core.agents import _load_gemini
 
-                    kind, sdk = _load_gemini()
-                    if kind == "new":
-                        client = sdk.Client(api_key=api_key)
-                        next(iter(client.models.list()))
-                    else:
-                        sdk.configure(api_key=api_key)
-                        next(iter(sdk.list_models()))
+                    client = _load_gemini().Client(api_key=api_key)
+                    client.models.get(model=model or DEFAULT_GEMINI_MODEL)
                     self._test_result = ("ok", model)
                 except Exception as exc:  # noqa: BLE001
                     self._test_result = ("error", str(exc))

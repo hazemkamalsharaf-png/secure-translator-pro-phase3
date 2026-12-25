@@ -13,6 +13,22 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from data.config import DEFAULT_CONFIG, ConfigManager
 
 
+class FakeStore:
+    def __init__(self, values=None):
+        self.values = dict(values or {})
+        self.locked = False
+
+    def get(self, name):
+        if self.locked:
+            raise RuntimeError("locked")
+        return self.values.get(name, "")
+
+    def set(self, name, value):
+        if self.locked:
+            raise RuntimeError("locked")
+        self.values[name] = value
+
+
 class TestConfigManager(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -82,6 +98,46 @@ class TestConfigManager(unittest.TestCase):
             handle.write("{ this is not json")
         manager = ConfigManager(self.path)
         self.assertEqual(manager.get("engine_mode"), "local")
+
+    def test_retired_gemini_models_are_replaced(self):
+        for saved, expected in (("gemini-2.0-flash", DEFAULT_CONFIG["cloud_settings"]["model_name"]),
+                                ("gemini-2.5-pro", "gemini-2.5-pro"),
+                                ("google/gemini-2.0-flash-001", "google/gemini-2.0-flash-001")):
+            with open(self.path, "w", encoding="utf-8") as handle:
+                json.dump({"cloud_settings": {"model_name": saved}}, handle)
+            self.assertEqual(ConfigManager(self.path).get("cloud_settings", "model_name"), expected)
+
+    # -- API keys ------------------------------------------------------
+    def _file(self) -> str:
+        with open(self.path, encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_keys_move_from_the_file_to_the_store(self):
+        with open(self.path, "w", encoding="utf-8") as handle:
+            json.dump({"cloud_settings": {"api_key": "SECRET"}}, handle)
+        store = FakeStore()
+        manager = ConfigManager(self.path, store)
+        self.assertEqual(manager.get("cloud_settings", "api_key"), "SECRET")
+        self.assertNotIn("SECRET", self._file())
+        self.assertEqual(store.values["cloud_api_key"], "SECRET")
+        self.assertEqual(ConfigManager(self.path, store).get("cloud_settings", "api_key"), "SECRET")
+
+        manager.get_config()["cloud_settings"]["api_key"] = ""
+        manager.save()
+        self.assertEqual(ConfigManager(self.path, store).get("cloud_settings", "api_key"), "")
+
+    def test_a_locked_store_never_loses_a_key(self):
+        store = FakeStore({"cloud_api_key": "SECRET"})
+        store.locked = True
+        manager = ConfigManager(self.path, store)
+        self.assertTrue(manager.save())
+        store.locked = False
+        self.assertEqual(ConfigManager(self.path, store).get("cloud_settings", "api_key"), "SECRET")
+
+        store.locked = True
+        manager.get_config()["cloud_settings"]["api_key"] = "NEW"
+        manager.save()
+        self.assertIn("NEW", self._file())   # kept in the file rather than lost
 
     def test_recent_files_are_sanitised(self):
         with open(self.path, "w", encoding="utf-8") as handle:

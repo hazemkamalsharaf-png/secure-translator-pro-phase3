@@ -61,10 +61,11 @@ def main() -> int:
     _install_exception_hook()
 
     from data.config import ConfigManager
+    from data.secret_store import open_store
     from ui.main_window import MainWindow
     from ui.theme import ThemeManager, sync_appearance
 
-    config = ConfigManager(config_path())
+    config = ConfigManager(config_path(), open_store())
 
     theme = ThemeManager.get_instance()
     theme_mode = config.get("theme_mode") or "dark"

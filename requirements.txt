@@ -5,12 +5,15 @@ pillow>=10.0.0
 # Document output
 python-docx>=1.1.0
 
+# API keys in the Windows Credential Manager
+keyring>=24.0
+
 # Local OpenAI-compatible server (LM Studio / Ollama)
 requests>=2.31.0
 
 # Cloud engine (optional at runtime): Google Gemini.
 # The app starts and runs locally without it.
-google-generativeai>=0.7.0,<0.9
+google-genai>=1.0
 
 # Tests
 pytest>=8.0.0

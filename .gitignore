@@ -54,3 +54,6 @@ data/assets/icons/*.png
 # Release keys / local environment
 .env
 *.pem
+
+# Personal Claude Code settings
+.claude/settings.local.json
